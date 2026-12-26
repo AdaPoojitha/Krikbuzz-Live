@@ -1,7 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
-
-const POLL_INTERVAL_MS = 2000;
-const RECENT_BALLS_LIMIT = 24;
+import { useMatchSocket } from '../hooks/useMatchSocket.js';
 
 function formatBallBadge(ball) {
   if (ball.wicket?.isWicket) return 'W';
@@ -48,86 +45,16 @@ function describeBall(ball) {
   return `${ball.runsOffBat} run${ball.runsOffBat === 1 ? '' : 's'} — ${ball.batter} off ${ball.bowler}`;
 }
 
+const CONNECTION_BADGE = {
+  connecting: { label: 'Connecting…', cls: 'border-slate-600 bg-slate-800 text-slate-200' },
+  live: { label: 'WebSocket Live', cls: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' },
+  reconnecting: { label: 'Reconnecting…', cls: 'border-amber-500/40 bg-amber-500/10 text-amber-300' },
+  disconnected: { label: 'Disconnected', cls: 'border-rose-500/40 bg-rose-500/10 text-rose-300' },
+};
+
 export default function LiveScoreboard() {
-  const [match, setMatch] = useState(null);
-  const [recentBalls, setRecentBalls] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const lastSeqRef = useRef(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    let timerId = null;
-
-    async function pollMatch() {
-      try {
-        const matchRes = await fetch('/api/matches', {
-          headers: { Accept: 'application/json' },
-        });
-        if (!matchRes.ok) {
-          throw new Error(`Matches API returned HTTP ${matchRes.status}`);
-        }
-        const matchData = await matchRes.json();
-        const demo = (matchData.matches || []).find((m) => m.matchId === 'demo');
-        if (!demo) {
-          throw new Error('Demo match is not available yet.');
-        }
-
-        // Incremental REST catch-up (Phase 4 replaces polling with WebSockets).
-        let fetchSince = lastSeqRef.current;
-        if (fetchSince === 0 && demo.lastSeq > RECENT_BALLS_LIMIT) {
-          fetchSince = demo.lastSeq - RECENT_BALLS_LIMIT;
-        }
-
-        const ballsRes = await fetch(`/api/matches/demo/balls?since=${fetchSince}`, {
-          headers: { Accept: 'application/json' },
-        });
-        if (!ballsRes.ok) {
-          throw new Error(`Balls API returned HTTP ${ballsRes.status}`);
-        }
-        const ballsData = await ballsRes.json();
-        const newBalls = Array.isArray(ballsData.balls) ? ballsData.balls : [];
-
-        if (!cancelled) {
-          setMatch(demo);
-          setError('');
-          setLoading(false);
-
-          if (newBalls.length > 0) {
-            const latestSeq = newBalls[newBalls.length - 1].seq;
-            lastSeqRef.current = Math.max(lastSeqRef.current, latestSeq);
-            setRecentBalls((prev) => {
-              const seen = new Set(prev.map((b) => b.seq));
-              const merged = [...prev];
-              for (const ball of newBalls) {
-                if (!seen.has(ball.seq)) {
-                  merged.push(ball);
-                }
-              }
-              merged.sort((a, b) => b.seq - a.seq);
-              return merged.slice(0, RECENT_BALLS_LIMIT);
-            });
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to load match data');
-          setLoading(false);
-        }
-      } finally {
-        if (!cancelled) {
-          timerId = setTimeout(pollMatch, POLL_INTERVAL_MS);
-        }
-      }
-    }
-
-    pollMatch();
-
-    return () => {
-      cancelled = true;
-      if (timerId) clearTimeout(timerId);
-    };
-  }, []);
+  const { match, recentBalls, connectionState, error, loading } = useMatchSocket('demo');
+  const badge = CONNECTION_BADGE[connectionState] || CONNECTION_BADGE.disconnected;
 
   if (loading && !match) {
     return (
@@ -139,7 +66,7 @@ export default function LiveScoreboard() {
           Live Match Scoreboard
         </h2>
         <p role="status" aria-live="polite" className="mt-3 text-sm text-slate-300">
-          Loading simulated demo match...
+          Loading simulated demo match and opening WebSocket...
         </p>
       </section>
     );
@@ -160,8 +87,7 @@ export default function LiveScoreboard() {
             <h2 id="scoreboard-heading" className="text-base font-semibold text-white">
               {match ? `${match.teams.home.name} vs ${match.teams.away.name}` : 'Live Match'}
             </h2>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs font-medium text-slate-200">
               Simulated T20 Demo
             </span>
           </div>
@@ -171,8 +97,26 @@ export default function LiveScoreboard() {
             </p>
           )}
         </div>
-        <span className="rounded-md bg-slate-800 px-2 py-1 text-xs text-slate-300">
-          REST polling (2s)
+
+        {/* Announces connection state changes cleanly without flooding screen readers on every ball */}
+        <span
+          role="status"
+          aria-live="polite"
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.cls}`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              connectionState === 'live'
+                ? 'bg-emerald-400'
+                : connectionState === 'reconnecting'
+                  ? 'bg-amber-400'
+                  : connectionState === 'connecting'
+                    ? 'bg-slate-400'
+                    : 'bg-rose-400'
+            }`}
+            aria-hidden="true"
+          />
+          {badge.label}
         </span>
       </div>
 
@@ -181,7 +125,7 @@ export default function LiveScoreboard() {
           role="alert"
           className="mt-4 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-300"
         >
-          Scoreboard update failed: {error}
+          {error}
         </div>
       )}
 
@@ -268,7 +212,7 @@ export default function LiveScoreboard() {
             </h3>
             {recentBalls.length === 0 ? (
               <p className="mt-2 rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2 text-sm text-slate-400">
-                Waiting for the first simulated delivery...
+                Waiting for the next live delivery...
               </p>
             ) : (
               <ul className="mt-2 max-h-72 space-y-2 overflow-y-auto pr-1">

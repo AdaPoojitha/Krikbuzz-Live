@@ -6,7 +6,7 @@ import { simulateNextDelivery } from '../services/simulation.service.js';
  * Uses chained setTimeout (not setInterval) so async ticks can never overlap.
  */
 export class MatchSimulator {
-  constructor({ matchId = DEMO_MATCH_ID, intervalMs = 3000, rng = Math.random } = {}) {
+  constructor({ matchId = DEMO_MATCH_ID, intervalMs = 2800, rng = Math.random } = {}) {
     this.matchId = matchId;
     this.intervalMs = intervalMs;
     this.rng = rng;

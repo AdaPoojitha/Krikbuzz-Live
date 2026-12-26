@@ -104,7 +104,28 @@ flowchart LR
 
 - **Crash safety:** Ball insert and Match state/`lastSeq` update run inside one MongoDB transaction. If the transaction aborts, zero events are emitted and state rolls back cleanly.
 - **Historical integrity:** Global `lastSeq` on `demo` never resets when match cycles loop (`demo-c1` → `demo-c2` → ...), and historical `Ball` documents are never deleted.
-- **Memory-safe replay:** `GET /api/matches/:id/balls?since=<seq>` streams ordered documents from the `{ matchId: 1, seq: 1 }` index cursor directly to the HTTP response with zero silent truncation.
+## Native WebSocket Hub & Race-Free Replay (Phase 4 / M3)
+
+Attached directly to the existing Node `http.Server` on the same origin and port at `/ws?matchId=<id>&since=<seq>` (no Socket.IO, no second port).
+
+```mermaid
+flowchart LR
+    Commit["Committed Tx -> matchEventBus"]
+    Hub["wsHub Rooms (Map<matchId, Set<Client>>)"]
+    Replay["mode = 'replaying': cursor (since < seq <= highWater) + buffer"]
+    Drain["Atomic sync drain (dedup seq <= lastSentSeq) -> mode = 'live'"]
+    Live["Single JSON.stringify per room -> all live clients"]
+
+    Commit --> Hub
+    Hub --> Replay
+    Replay --> Drain
+    Drain --> Live
+```
+
+- **Why zero races/duplicates/gaps?** Clients register in `mode = 'replaying'` **before** querying `Match.lastSeq`. Any ball committed during the cursor read is buffered; once replay ends, the buffer drains synchronously (no `await`s!) deduping by `seq <= lastSentSeq`, then flips to `live`.
+- **Slow-client protection:** Ping/pong heartbeat clears dead sockets; `bufferedAmount` and replay-buffer caps disconnect overloaded clients with code `1013` so healthy fans are never blocked.
+- **Future scaling (G1):** Redis pub/sub can later sit behind `matchEventBus` to fan out across multiple always-on instances without changing the frontend or WS contract.
+- **Hosting requirement:** Single always-on Node.js instance supporting HTTPS/WSS upgrades and continuous simulator execution (not serverless functions).
 
 ## Authentication & Authorization Architecture (Phase 2 / M1)
 

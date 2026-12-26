@@ -36,7 +36,7 @@ const envSchema = z.object({
   BCRYPT_SALT_ROUNDS: z.coerce.number().int().min(10).max(14).default(12),
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(15 * 60 * 1000),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(100),
-  SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(100).max(60000).default(3000),
+  SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(100).max(60000).default(2800),
   SIMULATOR_ENABLED: z
     .preprocess((val) => {
       if (val === undefined || val === '') return true;

@@ -4,6 +4,8 @@ import { connectDatabase, disconnectDatabase } from './config/db.js';
 import { createApp } from './app.js';
 import { ensureDemoMatch } from './services/simulation.service.js';
 import { MatchSimulator } from './simulator/matchSimulator.js';
+import { createWsHub } from './websocket/wsHub.js';
+import { matchEventBus } from './events/matchEvents.js';
 import { DEMO_MATCH_ID } from './utils/scoringEngine.js';
 
 async function startServer() {
@@ -21,8 +23,8 @@ async function startServer() {
   const app = createApp({ env });
   const server = http.createServer(app);
 
-  // Phase 4 attachment point:
-  // Native WebSocket hub (`ws`) will attach to `server` handling upgrade requests at `/ws`.
+  // Native WebSocket hub attached to the exact same HTTP server and port at /ws.
+  const wsHub = createWsHub({ server, eventBus: matchEventBus, path: '/ws' });
 
   let simulator = null;
   if (env.SIMULATOR_ENABLED) {
@@ -37,7 +39,7 @@ async function startServer() {
 
   server.listen(env.PORT, () => {
     console.log(
-      `[krikbuzz-server] Listening on http://localhost:${env.PORT} (env=${env.NODE_ENV})`
+      `[krikbuzz-server] Listening on http://localhost:${env.PORT} (env=${env.NODE_ENV}, ws=/ws)`
     );
   });
 
@@ -53,6 +55,12 @@ async function startServer() {
       }
     } catch (simErr) {
       console.error('[krikbuzz-server] Error stopping simulator:', simErr?.message || simErr);
+    }
+
+    try {
+      await wsHub.close();
+    } catch (wsErr) {
+      console.error('[krikbuzz-server] Error closing WebSocket hub:', wsErr?.message || wsErr);
     }
 
     server.close(async (err) => {

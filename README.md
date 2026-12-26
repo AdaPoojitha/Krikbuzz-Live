@@ -2,8 +2,8 @@
 
 Real-time cricket match centre built for AccioJob Round 2.
 
-> **Current Status:** **Phase 3 Complete** — Authentication & roles (M1), persistent MongoDB `Match` & `Ball` models, pure deterministic T20 cricket scoring engine, transactional server-side ball simulator (`demo`, every 3s, looping forever without resetting global `seq`), internal post-commit event bus, exact REST APIs (`GET /api/matches`, `GET /api/matches/:id/balls?since=<seq>`, admin-only `POST /api/matches/:id/simulate`), responsive polling scoreboard UI, isolated replica-set tests (30/30 passing), and live Atlas verification.  
-> WebSockets (Phase 4), predictions (Phase 5), and chat/AI (Phase 6) are **not implemented yet**.
+> **Current Status:** **Phase 4 Complete (M1 + M2 + M3 verified)** — Auth & roles (M1), persistent MongoDB `Match` & `Ball` models, pure T20 scoring engine, transactional `demo` ball simulator (`2800ms` default, staying safely under `3000ms`), native `ws` WebSocket hub (`/ws?matchId=<id>&since=<seq>`) with race-free replay & backpressure protection, WebSocket-powered React scoreboard, 37/37 automated tests, 50-client load test (`1000/1000` delivered, max `5ms`), and live Atlas transaction + WS smoke test.  
+> Predictions (Phase 5) and chat/AI (Phase 6) are **not implemented yet**.
 
 ## Tech Stack
 
@@ -12,28 +12,28 @@ Real-time cricket match centre built for AccioJob Round 2.
 | Frontend | React 19, Vite 7, Tailwind CSS 4 |
 | Backend | Node.js (22.x LTS prod), Express 5 (ESM), Zod 4 |
 | Database | MongoDB Atlas + Mongoose 9 (replica-set transactions) |
+| Realtime | Native WebSockets (`ws` 8.23.4) attached to same HTTP server at `/ws` |
 | Auth | `bcryptjs` + `jsonwebtoken` (`HS256`, DB-backed RBAC) |
 | Rate Limiting | `express-rate-limit` |
-| Realtime *(Phase 4)* | Native WebSockets (`ws`) |
 | AI *(Phase 6)* | Gemini API |
 | Testing | Vitest 4 + Supertest + `mongodb-memory-server` (`MongoMemoryReplSet`) |
+| Load Testing | `scripts/ws-load-test.mjs` (`npm run test:ws-load`) |
 | CI | GitHub Actions on Node.js 22 LTS |
 
-## Implemented API Endpoints (Phases 1–3)
+## Implemented Contracts (Phases 1–4)
 
-| Method | Path | Auth | Response |
+| Method / Proto | Path | Auth | Response |
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | Public | `200` `{"status":"ok"}` |
 | `POST` | `/api/auth/signup` | Public | `201` `{ token, user }` (`role: "fan"`) |
 | `POST` | `/api/auth/login` | Public | `200` `{ token, user }` |
 | `GET` | `/api/auth/me` | Bearer | `200` `{ user }` |
 | `GET` | `/api/matches` | Public | `200` `{ matches: [...] }` (includes `demo`) |
-| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | `200` `{ balls: [...] }` (ordered; missing `since` defaults to `0`; streamed, no truncation) |
-| `POST` | `/api/matches/:id/simulate` | Bearer (**admin**) | `201` `{ ball, match }` (`401` missing token, `403` fan, `404` unknown match) |
+| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | `200` `{ balls: [...] }` (ordered; missing `since` defaults to `0`; cursor-streamed) |
+| `POST` | `/api/matches/:id/simulate` | Bearer (**admin**) | `201` `{ ball, match }` (`401`/`403`/`404`) |
+| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | JSON `{ "type": "ball", "matchId": "demo", "seq": 101, ... }`; omitting `since` starts from current committed `lastSeq` (`since=0` replays all) |
 
-## Local Setup & Scripts
-
-Copy `.env.example` to `.env`, configure `MONGODB_URI` (targeting `/krikbuzz_live`) and `JWT_SECRET` (≥32 random chars), then:
+## Scripts
 
 ```powershell
 # Optional on Windows if local MongoDB is installed (avoids 881 MB postinstall download):
@@ -42,13 +42,17 @@ npm install
 
 npm run verify:atlas   # Non-destructive Atlas ping & index check
 npm run seed:admin     # Idempotently create admin from .env
-npm run dev            # Backend (:5000, auto-simulating every 3s) + Vite (:5173)
-npm test               # 30 tests across 4 files (unit + isolated MongoDB replica set)
+npm run dev            # Backend (:5000, auto-simulating every 2800ms, /ws) + Vite (:5173)
+npm test               # 37 tests across 5 files (unit + isolated replica-set + real WS)
+npm run test:ws-load   # 50-client WS load + 10-client reconnect catch-up test against running server
 npm run build          # Build client/dist
 npm start              # Single-service production start
 ```
 
-Optional simulator env vars: `SIMULATOR_ENABLED=true`, `SIMULATOR_INTERVAL_MS=3000`.
+Configurable load test flags:
+```powershell
+node scripts/ws-load-test.mjs --url http://127.0.0.1:5000 --match demo --clients 50 --deliveries 20 --reconnect-count 10 --timeout 120000
+```
 
 ## Documentation Index
 - [ARCHITECTURE.md](./ARCHITECTURE.md)
@@ -60,3 +64,4 @@ Optional simulator env vars: `SIMULATOR_ENABLED=true`, `SIMULATOR_INTERVAL_MS=30
 - [docs/PHASE_01_1_REPORT.md](./docs/PHASE_01_1_REPORT.md)
 - [docs/PHASE_02_REPORT.md](./docs/PHASE_02_REPORT.md)
 - [docs/PHASE_03_REPORT.md](./docs/PHASE_03_REPORT.md)
+- [docs/PHASE_04_REPORT.md](./docs/PHASE_04_REPORT.md)
