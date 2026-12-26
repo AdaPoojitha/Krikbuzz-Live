@@ -26,6 +26,23 @@ const scoreAfterSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const commentarySchema = new mongoose.Schema(
+  {
+    text: { type: String, default: null },
+    status: {
+      type: String,
+      enum: ['pending', 'processing', 'completed', 'failed'],
+      default: 'pending',
+    },
+    model: { type: String, default: null },
+    generatedAt: { type: Date, default: null },
+    attempts: { type: Number, default: 0 },
+    nextRetryAt: { type: Date, default: null },
+    lastError: { type: String, default: null },
+  },
+  { _id: false }
+);
+
 // Compact field representation for long-term storage efficiency.
 const ballSchema = new mongoose.Schema(
   {
@@ -45,6 +62,7 @@ const ballSchema = new mongoose.Schema(
     totalRuns: { type: Number, required: true, min: 0 },
     wicket: { type: wicketSchema, required: true },
     scoreAfter: { type: scoreAfterSchema, required: true },
+    commentary: { type: commentarySchema, default: () => ({ status: 'pending', attempts: 0 }) },
     timestamp: { type: Date, default: Date.now, required: true },
   },
   {
@@ -56,8 +74,18 @@ const ballSchema = new mongoose.Schema(
 // Guarantees strictly ordered, duplicate-free sequence numbers per match.
 ballSchema.index({ matchId: 1, seq: 1 }, { unique: true });
 
-// Supports Phase 4/5 prediction scoring and per-over queries.
+// Supports Phase 5 prediction scoring and per-over queries.
 ballSchema.index({ matchId: 1, cycleId: 1, innings: 1, over: 1 });
+
+// Partial index: only tracks unfinished commentary (completed balls add zero index overhead).
+ballSchema.index(
+  { matchId: 1, 'commentary.status': 1, seq: -1 },
+  {
+    partialFilterExpression: {
+      'commentary.status': { $in: ['pending', 'processing', 'failed'] },
+    },
+  }
+);
 
 export const Ball = mongoose.models.Ball || mongoose.model('Ball', ballSchema);
 
@@ -92,6 +120,9 @@ export function serializeBall(doc) {
       innings: doc.scoreAfter.innings,
       target: doc.scoreAfter.target ?? null,
     },
+    commentary: doc.commentary?.text ?? null,
+    commentaryStatus: doc.commentary?.status ?? 'pending',
+    commentaryModel: doc.commentary?.model ?? null,
     timestamp: doc.timestamp instanceof Date ? doc.timestamp.toISOString() : doc.timestamp,
   };
 }

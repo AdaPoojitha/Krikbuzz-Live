@@ -142,6 +142,12 @@ flowchart LR
   2. Official `@google/genai` SDK (`gemini-3.5-flash-lite`) classifying untrusted text wrapped in escaped `<untrusted_fan_message>` delimiters into strict Zod-validated `{ allowed, reason }`. Fails closed with `HTTP 503` on timeout, invalid output, or outage.
 - **Persistence & broadcast order:** Blocked messages are **never persisted or broadcast**. Approved messages persist to `chatmessages` and fan out on `/ws` as `{ type: "chat", matchId, message }` without consuming ball `seq` numbers.
 
+## Grounded AI Commentary & Ask the Match (Phase 7 / M6)
+
+- **Shared priority coordinator (`aiCoordinator.js`):** Interactive `chat` moderation and `ask` queries run at **high priority**; batched background commentary runs at **low priority** so commentary never starves users.
+- **Batched commentary worker (`commentary.worker.js`):** Picks up pending/retryable balls (partial MongoDB index excludes completed balls), sends batches of up to `5` to `gemini-3.5-flash-lite`, validates every line with `commentaryValidator.js` (zero invented shots/weather/numbers/contradictions), persists atomically, and emits `{ type: "commentary", matchId, seq, commentary }` without delaying ball delivery or consuming `seq`.
+- **Grounded `Ask the Match` (`ask.service.js` + `matchStats.service.js`):** Gemini classifies untrusted questions into a strict allowlist intent (no arbitrary queries/code/arithmetic). Backend computes exact deterministic statistics (`asOfSeq` snapshot) and renders the verified answer directly. Fails over cleanly to deterministic keyword intent matching if Gemini is unavailable (never labeled as AI).
+
 ## Authentication & Authorization Architecture (Phase 2 / M1)
 
 ```mermaid

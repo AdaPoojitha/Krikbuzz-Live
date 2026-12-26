@@ -52,6 +52,19 @@ const envSchema = z.object({
   CHAT_MAX_LENGTH: z.coerce.number().int().min(50).max(1000).default(300),
   CHAT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(60).default(5),
   CHAT_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
+  COMMENTARY_ENABLED: z
+    .preprocess((val) => {
+      if (val === undefined || val === '') return true;
+      if (typeof val === 'boolean') return val;
+      if (typeof val === 'string') return val.toLowerCase() !== 'false' && val !== '0';
+      return Boolean(val);
+    }, z.boolean())
+    .default(true),
+  COMMENTARY_BATCH_SIZE: z.coerce.number().int().min(1).max(10).default(5),
+  COMMENTARY_BATCH_WAIT_MS: z.coerce.number().int().min(200).max(15000).default(1500),
+  COMMENTARY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(4),
+  ASK_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(60).default(15),
+  ASK_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(300000).default(60000),
   CLIENT_ORIGIN: z.string().trim().min(1).default('http://localhost:5173'),
   ADMIN_SEED_EMAIL: optionalEmail,
   ADMIN_SEED_PASSWORD: optionalString,

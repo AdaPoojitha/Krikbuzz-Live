@@ -225,7 +225,21 @@ export default function LiveScoreboard({ match, recentBalls, connectionState, er
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-slate-200">{describeBall(ball)}</p>
-                      <p className="text-xs text-slate-500 tabular-nums">
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        {ball.commentary ? (
+                          <span className="inline-flex flex-wrap items-center gap-1.5 text-slate-300">
+                            <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-300">
+                              AI
+                            </span>
+                            <span>{ball.commentary}</span>
+                          </span>
+                        ) : ball.commentaryStatus === 'failed' ? (
+                          <span className="text-amber-300/80">AI commentary retrying…</span>
+                        ) : (
+                          <span className="text-slate-500">AI commentary pending…</span>
+                        )}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
                         Inn {ball.innings} • Ov {ball.over}.{ball.delivery} • #{ball.seq} • {ball.scoreAfter.runs}/{ball.scoreAfter.wickets}
                       </p>
                     </div>

@@ -7,6 +7,9 @@ import {
   attachPredictionLifecycleListeners,
   recoverPendingPredictions,
 } from './services/prediction.service.js';
+import { createGeminiService } from './services/gemini.service.js';
+import { CommentaryWorker } from './services/commentary.worker.js';
+import { defaultAiCoordinator } from './services/aiCoordinator.js';
 import { MatchSimulator } from './simulator/matchSimulator.js';
 import { createWsHub } from './websocket/wsHub.js';
 import { matchEventBus } from './events/matchEvents.js';
@@ -24,8 +27,13 @@ async function startServer() {
     `[krikbuzz-server] Demo match ready (id=${demoMatch.matchId}, cycle=${demoMatch.cycleId}, lastSeq=${demoMatch.lastSeq})`
   );
 
-  const app = createApp({ env });
-  const server = http.createServer(app);
+  // Shared server-side Gemini service (never exposed to frontend).
+  const geminiService = createGeminiService({
+    apiKey: env.GEMINI_API_KEY,
+    model: env.GEMINI_MODEL,
+    timeoutMs: env.GEMINI_TIMEOUT_MS,
+    maxRetries: env.GEMINI_MAX_RETRIES,
+  });
 
   // Attach non-blocking prediction settlement & void listeners, then recover any unsettled overs.
   const detachPredictionListeners = attachPredictionLifecycleListeners(matchEventBus);
@@ -36,8 +44,33 @@ async function startServer() {
     );
   }
 
+  const app = createApp({ env, geminiService });
+  const server = http.createServer(app);
+
   // Native WebSocket hub attached to the exact same HTTP server and port at /ws.
   const wsHub = createWsHub({ server, eventBus: matchEventBus, path: '/ws' });
+
+  // Non-blocking background AI commentary worker (independent of ball broadcast).
+  let commentaryWorker = null;
+  if (env.COMMENTARY_ENABLED && geminiService.isConfigured()) {
+    commentaryWorker = new CommentaryWorker({
+      matchId: DEMO_MATCH_ID,
+      geminiService,
+      eventBus: matchEventBus,
+      coordinator: defaultAiCoordinator,
+      batchSize: env.COMMENTARY_BATCH_SIZE,
+      waitMs: env.COMMENTARY_BATCH_WAIT_MS,
+      maxAttempts: env.COMMENTARY_MAX_ATTEMPTS,
+    });
+    commentaryWorker.start();
+    console.log(
+      `[commentary] Worker started (model=${env.GEMINI_MODEL}, batchSize=${env.COMMENTARY_BATCH_SIZE})`
+    );
+  } else {
+    console.log(
+      `[commentary] Worker disabled (enabled=${env.COMMENTARY_ENABLED}, configured=${geminiService.isConfigured()})`
+    );
+  }
 
   let simulator = null;
   if (env.SIMULATOR_ENABLED) {
@@ -68,6 +101,14 @@ async function startServer() {
       }
     } catch (simErr) {
       console.error('[krikbuzz-server] Error stopping simulator:', simErr?.message || simErr);
+    }
+
+    try {
+      if (commentaryWorker) {
+        await commentaryWorker.stop();
+      }
+    } catch (commErr) {
+      console.error('[krikbuzz-server] Error stopping commentary worker:', commErr?.message || commErr);
     }
 
     try {

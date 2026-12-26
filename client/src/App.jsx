@@ -5,6 +5,7 @@ import LiveScoreboard from './components/LiveScoreboard.jsx';
 import PredictionPanel from './components/PredictionPanel.jsx';
 import LeaderboardPanel from './components/LeaderboardPanel.jsx';
 import FanChat from './components/FanChat.jsx';
+import AskMatchPanel from './components/AskMatchPanel.jsx';
 
 const PLANNED_MODULES = [
   { name: 'Auth & Roles (M1)', phase: 'Phase 2', status: 'Implemented' },
@@ -12,7 +13,7 @@ const PLANNED_MODULES = [
   { name: 'WebSocket Fan-Out & Catch-Up (M3)', phase: 'Phase 4', status: 'Implemented' },
   { name: 'Over Predictions & Leaderboard (M4)', phase: 'Phase 5', status: 'Implemented' },
   { name: 'Fan Chat & AI Moderation (M5)', phase: 'Phase 6', status: 'Implemented' },
-  { name: 'AI Commentary & Ask the Match (M6)', phase: 'Phase 7', status: 'Pending' },
+  { name: 'AI Commentary & Ask the Match (M6)', phase: 'Phase 7', status: 'Implemented' },
 ];
 
 export default function App() {
@@ -60,7 +61,7 @@ export default function App() {
             </div>
           </div>
           <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-            Phase 6 Fan Chat
+            Phase 7 AI Complete
           </span>
         </div>
       </header>
@@ -86,6 +87,8 @@ export default function App() {
             error={live.leaderboardError}
           />
         </div>
+
+        <AskMatchPanel matchId="demo" />
 
         <FanChat
           matchId="demo"
@@ -148,7 +151,7 @@ export default function App() {
             Module Progress
           </h2>
           <p className="mt-1 text-sm text-slate-400">
-            Authentication (M1), live simulation (M2), WebSocket streaming (M3), predictions & leaderboard (M4), and AI-moderated fan chat (M5) are implemented. AI commentary & Ask the Match (M6) begin in Phase 7.
+            All core modules (M1–M6) are implemented: Auth, Simulator, WebSockets, Predictions/Leaderboard, AI-Moderated Chat, AI Commentary &amp; Ask the Match.
           </p>
           <ul className="mt-4 grid gap-3 sm:grid-cols-2">
             {PLANNED_MODULES.map((mod) => (

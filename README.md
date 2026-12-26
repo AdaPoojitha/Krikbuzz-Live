@@ -2,8 +2,9 @@
 
 Real-time cricket match centre built for AccioJob Round 2.
 
-> **Current Status:** **Phase 6 Complete (M1–M5 verified)** — Auth & roles (M1), persistent `Match`/`Ball` models + T20 scoring engine + `2800ms` simulator (M2), native `ws` hub with race-free replay (M3), locked over predictions + live WS leaderboard (M4), and AI-moderated realtime fan chat with rolling `5/10s` rate limiting (M5). 50/50 automated tests, live `gemini-3.5-flash-lite` smoke test, and 50-client WS regression (`1000/1000`, max `7ms`) pass.  
-> AI commentary & Ask the Match (M6) begin in **Phase 7**.
+> **Current Status:** **Phase 7 Complete — ALL Mandatory Requirements (M1–M6) Implemented & Verified!**  
+> Auth & roles (M1), persistent `Match`/`Ball` + T20 scoring engine + `2800ms` simulator (M2), native `ws` hub with race-free replay (M3), locked over predictions + live WS leaderboard (M4), AI-moderated fan chat with `5/10s` rate limiting (M5), and non-blocking batched AI commentary + grounded `Ask the Match` Q&A (M6).  
+> **55/55 automated tests**, live Gemini `3.5-flash-lite` verification (`10/10` commentaries + exact Q&A), and 50-client real-AI WS load test (`1000/1000`, max `10ms`) all pass.
 
 ## Tech Stack
 
@@ -20,7 +21,7 @@ Real-time cricket match centre built for AccioJob Round 2.
 | Load Testing | `scripts/ws-load-test.mjs` (`npm run test:ws-load`) |
 | CI | GitHub Actions on Node.js 22 LTS |
 
-## Implemented Contracts (Phases 1–6)
+## Implemented Contracts (Phases 1–7 — All M1–M6 Complete)
 
 | Method / Proto | Path | Auth | Response |
 | --- | --- | --- | --- |
@@ -29,15 +30,16 @@ Real-time cricket match centre built for AccioJob Round 2.
 | `POST` | `/api/auth/login` | Public | `200` `{ token, user }` |
 | `GET` | `/api/auth/me` | Bearer | `200` `{ user }` |
 | `GET` | `/api/matches` | Public | `200` `{ matches: [...] }` (includes `demo`) |
-| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | `200` `{ balls: [...] }` (ordered; missing `since` defaults to `0`; cursor-streamed) |
+| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | `200` `{ balls: [...] }` (ordered, includes persisted commentary; missing `since` defaults to `0`) |
 | `POST` | `/api/matches/:id/simulate` | Bearer (**admin**) | `201` `{ ball, match }` (`401`/`403`/`404`) |
 | `POST` | `/api/matches/:id/predictions` | Bearer | `201` `{ prediction, window }` (`bucket`: `"0-5"`, `"6-10"`, `"11+"`; `409` duplicate or `OVER_LOCKED`) |
 | `GET` | `/api/matches/:id/leaderboard` | Public | `200` `{ matchId, leaderboard: [...] }` (cumulative per match, no emails/hashes) |
 | `POST` | `/api/matches/:id/chat` | Bearer | `201` `{ message }` (`422` blocked, `429` >5/10s with `Retry-After`, `503` fail-closed AI outage) |
 | `GET` | `/api/matches/:id/chat` | Public | `200` `{ matchId, messages: [...], nextCursor }` (default 50, max 100, approved only) |
-| `GET` | `/api/matches/:id/predictions/window` | Public | `200` `{ matchId, window }` (helper for live UI open/locked state) |
-| `GET` | `/api/matches/:id/predictions/me` | Bearer | `200` `{ window, predictions }` (helper for session restore) |
-| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | `type: "ball"` (strictly monotonic `seq`), plus non-ball `leaderboard`, `prediction_window`, `chat` |
+| `POST` | `/api/matches/:id/ask` | Public (opt. Bearer) | `200` `{ "answer": "..." }` (rate-limited, allowlist intent + verified stats, refuses unsupported/secret probes) |
+| `GET` | `/api/matches/:id/predictions/window` | Public | `200` `{ matchId, window }` |
+| `GET` | `/api/matches/:id/predictions/me` | Bearer | `200` `{ window, predictions }` |
+| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | `type: "ball"` (monotonic `seq`), plus non-ball `leaderboard`, `prediction_window`, `chat`, `commentary` |
 
 ## Scripts
 

@@ -49,6 +49,19 @@ export function createAuthenticate(getJwtSecret) {
 }
 
 /**
+ * Validates Bearer token when provided; allows anonymous requests when absent.
+ */
+export function createOptionalAuthenticate(getJwtSecret) {
+  const authenticate = createAuthenticate(getJwtSecret);
+  return function optionalAuthenticate(req, res, next) {
+    if (!req.headers.authorization) {
+      return next();
+    }
+    return authenticate(req, res, next);
+  };
+}
+
+/**
  * Enforces server-side role checks using the DB-loaded `req.user.role`.
  * Use after `authenticate`: e.g. `router.post('/simulate', authenticate, requireRole('admin'), handler)`.
  */

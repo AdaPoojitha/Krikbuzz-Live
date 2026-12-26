@@ -19,8 +19,11 @@ const DEFAULT_CLIENT_DIST = path.resolve(__dirname, '../..', 'client', 'dist');
 export function createApp({
   env,
   clientDistPath = DEFAULT_CLIENT_DIST,
+  geminiService,
   moderationService,
   chatRateLimiter,
+  askService,
+  askRateLimiter,
 } = {}) {
   const app = express();
 
@@ -50,7 +53,17 @@ export function createApp({
   app.use(express.json({ limit: '100kb' }));
 
   // Mount REST API routes under /api
-  app.use('/api', createApiRouter({ env, moderationService, chatRateLimiter }));
+  app.use(
+    '/api',
+    createApiRouter({
+      env,
+      geminiService,
+      moderationService,
+      chatRateLimiter,
+      askService,
+      askRateLimiter,
+    })
+  );
 
   // Unknown API routes return JSON 404 rather than HTML.
   app.use('/api', notFoundHandler);

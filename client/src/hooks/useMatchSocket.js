@@ -265,6 +265,23 @@ export function useMatchSocket(matchId = 'demo') {
             setPredictionWindow(payload.window);
           } else if (payload?.type === 'chat' && payload.matchId === matchId && payload.message) {
             mergeChatMessage(payload.message);
+          } else if (
+            payload?.type === 'commentary' &&
+            payload.matchId === matchId &&
+            Number.isInteger(payload.seq)
+          ) {
+            setRecentBalls((prev) =>
+              prev.map((ball) =>
+                ball.seq === payload.seq
+                  ? {
+                      ...ball,
+                      commentary: payload.commentary,
+                      commentaryStatus: 'completed',
+                      commentaryModel: payload.model || ball.commentaryModel || null,
+                    }
+                  : ball
+              )
+            );
           }
         } catch {
           // Ignore malformed frame safely.
