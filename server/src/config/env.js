@@ -49,6 +49,31 @@ const envSchema = z.object({
   GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
   GEMINI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
   GEMINI_MAX_RETRIES: z.coerce.number().int().min(0).max(3).default(1),
+  // Per-feature AI provider selection ('gemini' | 'ollama').
+  // Zero-budget VM deployments set COMMENTARY_PROVIDER=ollama and keep MODERATION/ASK on gemini.
+  COMMENTARY_PROVIDER: z.enum(['gemini', 'ollama']).default('gemini'),
+  MODERATION_PROVIDER: z.enum(['gemini', 'ollama']).default('gemini'),
+  ASK_PROVIDER: z.enum(['gemini', 'ollama']).default('gemini'),
+  OLLAMA_ENABLED: z
+    .preprocess((val) => {
+      if (val === undefined || val === '') return true;
+      if (typeof val === 'boolean') return val;
+      if (typeof val === 'string') return val.toLowerCase() !== 'false' && val !== '0';
+      return Boolean(val);
+    }, z.boolean())
+    .default(true),
+  OLLAMA_BASE_URL: z
+    .string()
+    .trim()
+    .refine(
+      (val) => val.startsWith('http://') || val.startsWith('https://'),
+      'OLLAMA_BASE_URL must start with http:// or https://'
+    )
+    .default('http://127.0.0.1:11434'),
+  OLLAMA_MODEL: z.string().trim().min(1).default('qwen2.5:0.5b'),
+  OLLAMA_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(25000),
+  OLLAMA_MAX_RETRIES: z.coerce.number().int().min(0).max(3).default(1),
+  OLLAMA_NUM_CTX: z.coerce.number().int().min(512).max(8192).default(2048),
   CHAT_MAX_LENGTH: z.coerce.number().int().min(50).max(1000).default(300),
   CHAT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(60).default(5),
   CHAT_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(60000).default(10000),

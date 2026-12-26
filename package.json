@@ -21,6 +21,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ws-load": "node scripts/ws-load-test.mjs",
+    "bench:ollama-vm": "node scripts/benchmark-ollama-vm.mjs",
     "seed:admin": "npm run seed:admin --workspace=server",
     "seed:fan": "npm run seed:fan --workspace=server",
     "verify:atlas": "npm run verify:atlas --workspace=server"

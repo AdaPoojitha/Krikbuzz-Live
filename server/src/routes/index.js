@@ -6,6 +6,8 @@ import { createMatchRouter } from './match.routes.js';
 export function createApiRouter({
   env,
   geminiService,
+  ollamaService,
+  aiProviders,
   moderationService,
   chatRateLimiter,
   askService,
@@ -20,6 +22,8 @@ export function createApiRouter({
     createMatchRouter({
       env,
       geminiService,
+      ollamaService,
+      aiProviders,
       moderationService,
       chatRateLimiter,
       askService,

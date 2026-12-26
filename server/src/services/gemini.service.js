@@ -164,6 +164,7 @@ export function createGeminiService({
   }
 
   return {
+    provider: 'gemini',
     model,
     timeoutMs,
     maxRetries,

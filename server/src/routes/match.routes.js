@@ -18,7 +18,7 @@ import {
   requireRole,
 } from '../middleware/auth.js';
 import { createRollingChatRateLimiter } from '../middleware/chatRateLimit.js';
-import { createGeminiService } from '../services/gemini.service.js';
+import { createHybridAiProviders } from '../services/aiProvider.js';
 import { createModerationService } from '../services/moderation.service.js';
 import { createAskService } from '../services/ask.service.js';
 import { defaultAiCoordinator } from '../services/aiCoordinator.js';
@@ -26,6 +26,8 @@ import { defaultAiCoordinator } from '../services/aiCoordinator.js';
 export function createMatchRouter({
   env,
   geminiService,
+  ollamaService,
+  aiProviders,
   moderationService,
   chatRateLimiter,
   askService,
@@ -37,16 +39,16 @@ export function createMatchRouter({
     () => env?.JWT_SECRET ?? process.env.JWT_SECRET
   );
 
-  const sharedGemini =
-    geminiService ||
-    createGeminiService({
-      apiKey: env?.GEMINI_API_KEY ?? process.env.GEMINI_API_KEY,
-      model: env?.GEMINI_MODEL ?? process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite',
-      timeoutMs: env?.GEMINI_TIMEOUT_MS ?? Number(process.env.GEMINI_TIMEOUT_MS || 8000),
-      maxRetries: env?.GEMINI_MAX_RETRIES ?? Number(process.env.GEMINI_MAX_RETRIES || 1),
+  const resolvedProviders =
+    aiProviders ||
+    createHybridAiProviders({
+      env,
+      geminiService,
+      ollamaService,
     });
 
-  const resolvedModeration = moderationService || createModerationService(sharedGemini);
+  const resolvedModeration =
+    moderationService || createModerationService(resolvedProviders.moderation);
   const resolvedChatLimiter =
     chatRateLimiter ||
     createRollingChatRateLimiter({
@@ -57,7 +59,7 @@ export function createMatchRouter({
   const resolvedAskService =
     askService ||
     createAskService({
-      geminiService: sharedGemini,
+      geminiService: resolvedProviders.ask,
       coordinator: defaultAiCoordinator,
     });
   const resolvedAskLimiter =

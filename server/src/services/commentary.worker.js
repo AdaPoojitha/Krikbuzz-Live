@@ -57,6 +57,7 @@ function buildBallFacts(doc) {
 export class CommentaryWorker {
   constructor({
     matchId = 'demo',
+    aiService,
     geminiService,
     eventBus = matchEventBus,
     coordinator = defaultAiCoordinator,
@@ -67,7 +68,8 @@ export class CommentaryWorker {
     rateLimitBackoffMs = 30000,
   } = {}) {
     this.matchId = matchId;
-    this.geminiService = geminiService;
+    this.aiService = aiService || geminiService;
+    this.geminiService = this.aiService; // Backwards-compatible alias for existing callers/tests.
     this.eventBus = eventBus;
     this.coordinator = coordinator;
     this.batchSize = batchSize;
@@ -446,7 +448,9 @@ export class CommentaryWorker {
         }
 
         const generatedAt = new Date();
-        const modelName = this.geminiService.model || 'gemini-3.5-flash-lite';
+        const rawModel = this.aiService.model || 'gemini-3.5-flash-lite';
+        const modelName =
+          this.aiService.provider === 'ollama' ? `ollama:${rawModel}` : rawModel;
         const updateRes = await Ball.updateOne(
           { _id: doc._id, 'commentary.status': 'processing' },
           {

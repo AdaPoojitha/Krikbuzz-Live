@@ -7,7 +7,7 @@ import {
   attachPredictionLifecycleListeners,
   recoverPendingPredictions,
 } from './services/prediction.service.js';
-import { createGeminiService } from './services/gemini.service.js';
+import { createHybridAiProviders } from './services/aiProvider.js';
 import { CommentaryWorker } from './services/commentary.worker.js';
 import { defaultAiCoordinator } from './services/aiCoordinator.js';
 import { MatchSimulator } from './simulator/matchSimulator.js';
@@ -27,13 +27,13 @@ async function startServer() {
     `[krikbuzz-server] Demo match ready (id=${demoMatch.matchId}, cycle=${demoMatch.cycleId}, lastSeq=${demoMatch.lastSeq})`
   );
 
-  // Shared server-side Gemini service (never exposed to frontend).
-  const geminiService = createGeminiService({
-    apiKey: env.GEMINI_API_KEY,
-    model: env.GEMINI_MODEL,
-    timeoutMs: env.GEMINI_TIMEOUT_MS,
-    maxRetries: env.GEMINI_MAX_RETRIES,
-  });
+  // Hybrid AI providers (server-side only; never exposed to frontend).
+  const aiProviders = createHybridAiProviders({ env });
+  console.log(
+    `[ai] Providers configured (commentary=${aiProviders.names.commentary}:${aiProviders.commentary?.model || 'none'}, ` +
+      `moderation=${aiProviders.names.moderation}:${aiProviders.moderation?.model || 'none'}, ` +
+      `ask=${aiProviders.names.ask}:${aiProviders.ask?.model || 'none'})`
+  );
 
   // Attach non-blocking prediction settlement & void listeners, then recover any unsettled overs.
   const detachPredictionListeners = attachPredictionLifecycleListeners(matchEventBus);
@@ -44,7 +44,7 @@ async function startServer() {
     );
   }
 
-  const app = createApp({ env, geminiService });
+  const app = createApp({ env, aiProviders });
   const server = http.createServer(app);
 
   // Native WebSocket hub attached to the exact same HTTP server and port at /ws.
@@ -52,10 +52,11 @@ async function startServer() {
 
   // Non-blocking background AI commentary worker (independent of ball broadcast).
   let commentaryWorker = null;
-  if (env.COMMENTARY_ENABLED && geminiService.isConfigured()) {
+  const commentaryAi = aiProviders.commentary;
+  if (env.COMMENTARY_ENABLED && commentaryAi?.isConfigured()) {
     commentaryWorker = new CommentaryWorker({
       matchId: DEMO_MATCH_ID,
-      geminiService,
+      aiService: commentaryAi,
       eventBus: matchEventBus,
       coordinator: defaultAiCoordinator,
       batchSize: env.COMMENTARY_BATCH_SIZE,
@@ -64,11 +65,11 @@ async function startServer() {
     });
     commentaryWorker.start();
     console.log(
-      `[commentary] Worker started (model=${env.GEMINI_MODEL}, batchSize=${env.COMMENTARY_BATCH_SIZE}, waitMs=${env.COMMENTARY_BATCH_WAIT_MS})`
+      `[commentary] Worker started (provider=${aiProviders.names.commentary}, model=${commentaryAi.model}, batchSize=${env.COMMENTARY_BATCH_SIZE}, waitMs=${env.COMMENTARY_BATCH_WAIT_MS})`
     );
   } else {
     console.log(
-      `[commentary] Worker disabled (enabled=${env.COMMENTARY_ENABLED}, configured=${geminiService.isConfigured()})`
+      `[commentary] Worker disabled (enabled=${env.COMMENTARY_ENABLED}, provider=${aiProviders.names.commentary}, configured=${Boolean(commentaryAi?.isConfigured())})`
     );
   }
 

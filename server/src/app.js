@@ -20,6 +20,8 @@ export function createApp({
   env,
   clientDistPath = DEFAULT_CLIENT_DIST,
   geminiService,
+  ollamaService,
+  aiProviders,
   moderationService,
   chatRateLimiter,
   askService,
@@ -58,6 +60,8 @@ export function createApp({
     createApiRouter({
       env,
       geminiService,
+      ollamaService,
+      aiProviders,
       moderationService,
       chatRateLimiter,
       askService,
