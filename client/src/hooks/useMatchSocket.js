@@ -219,6 +219,64 @@ export function useMatchSocket(matchId = 'demo') {
       setMatch((prev) => {
         if (!prev) return prev;
         const cycleChanged = prev.cycleId !== ball.cycleId;
+        const inningsChanged = prev.innings !== ball.innings;
+
+        const baseBatters = cycleChanged || inningsChanged ? [] : [...(prev.batterStats || [])];
+        const bIdx = baseBatters.findIndex((b) => b.name === ball.batter);
+        if (bIdx >= 0) {
+          const cur = baseBatters[bIdx];
+          baseBatters[bIdx] = {
+            ...cur,
+            runs: cur.runs + (ball.runsOffBat || 0),
+            balls: cur.balls + (ball.legal ? 1 : 0),
+            fours: cur.fours + (ball.runsOffBat === 4 ? 1 : 0),
+            sixes: cur.sixes + (ball.runsOffBat === 6 ? 1 : 0),
+            out: cur.out || Boolean(ball.wicket?.isWicket),
+          };
+        } else {
+          baseBatters.push({
+            name: ball.batter,
+            runs: ball.runsOffBat || 0,
+            balls: ball.legal ? 1 : 0,
+            fours: ball.runsOffBat === 4 ? 1 : 0,
+            sixes: ball.runsOffBat === 6 ? 1 : 0,
+            out: Boolean(ball.wicket?.isWicket),
+            dismissal: ball.wicket?.type || null,
+          });
+        }
+
+        const baseBowlers = cycleChanged || inningsChanged ? [] : [...(prev.bowlerStats || [])];
+        const bwIdx = baseBowlers.findIndex((bw) => bw.name === ball.bowler);
+        const updateBowlerOvers = (lb) => `${Math.floor(lb / 6)}.${lb % 6}`;
+        if (bwIdx >= 0) {
+          const cur = baseBowlers[bwIdx];
+          const nextLegal = cur.legalBalls + (ball.legal ? 1 : 0);
+          const bowlerWkt =
+            ball.wicket?.isWicket && ball.wicket?.type !== 'run out' ? 1 : 0;
+          baseBowlers[bwIdx] = {
+            ...cur,
+            legalBalls: nextLegal,
+            overs: updateBowlerOvers(nextLegal),
+            runs: cur.runs + (ball.totalRuns || 0),
+            wickets: cur.wickets + bowlerWkt,
+          };
+        } else {
+          const nextLegal = ball.legal ? 1 : 0;
+          baseBowlers.push({
+            name: ball.bowler,
+            legalBalls: nextLegal,
+            overs: updateBowlerOvers(nextLegal),
+            runs: ball.totalRuns || 0,
+            wickets: ball.wicket?.isWicket && ball.wicket?.type !== 'run out' ? 1 : 0,
+          });
+        }
+
+        const overCompleted = ball.legal && ball.scoreAfter.legalBalls % 6 === 0;
+        const nextOverRuns =
+          cycleChanged || inningsChanged || overCompleted
+            ? 0
+            : (prev.currentOverRuns || 0) + (ball.totalRuns || 0);
+
         return {
           ...prev,
           cycleId: ball.cycleId,
@@ -232,6 +290,9 @@ export function useMatchSocket(matchId = 'demo') {
             overs: ball.scoreAfter.overs,
             runRate: ball.scoreAfter.runRate,
           },
+          currentOverRuns: nextOverRuns,
+          batterStats: baseBatters,
+          bowlerStats: baseBowlers,
           lastSeq: ball.seq,
         };
       });
@@ -283,7 +344,12 @@ export function useMatchSocket(matchId = 'demo') {
           const payload = JSON.parse(event.data);
           if (payload?.type === 'ball') {
             applyBallMessage(payload);
-            if (payload?.scoreAfter?.legalBalls % 6 === 0 && payload?.legal) {
+            // Sync server-authoritative strike rotation / next batter / innings summary on transitions.
+            if (
+              payload?.wicket?.isWicket ||
+              payload?.runsOffBat % 2 === 1 ||
+              (payload?.scoreAfter?.legalBalls % 6 === 0 && payload?.legal)
+            ) {
               refreshMatchSnapshot();
             }
           } else if (payload?.type === 'leaderboard' && payload.matchId === matchId) {

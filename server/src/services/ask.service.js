@@ -87,7 +87,7 @@ export function renderVerifiedAnswer(intent, stats) {
         return `There is a tie for top scorer in ${scope}: ${names}.`;
       }
       const b = stats.topScorers[0];
-      return `The top scorer in ${scope} is ${b.name} with ${b.runs} runs off ${b.balls} balls.`;
+      return `The top scorer in ${scope} is ${b.name} with ${b.runs} run${b.runs === 1 ? '' : 's'} off ${b.balls} ball${b.balls === 1 ? '' : 's'}.`;
     }
 
     case 'most_wickets': {
