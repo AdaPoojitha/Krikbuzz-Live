@@ -298,4 +298,133 @@ describe('Phase 7 Grounded AI Commentary & Ask the Match (MOCKED AI + isolated M
     expect(fbRes.status).toBe(200);
     expect(fbRes.body.answer).toContain('run rate is 36.00');
   });
+
+  it('batches up to 5 balls via dual-trigger accumulation, flushes partial batches after waitMs, and wakes for deferred retries', async () => {
+    const batchSizesSeen = [];
+    let failFirstBatch = false;
+
+    const mockGemini = {
+      model: 'mock-flash-lite',
+      isConfigured: () => true,
+      generateStructuredJson: async ({ prompt }) => {
+        const facts = JSON.parse(prompt.split('\n').slice(1).join('\n'));
+        batchSizesSeen.push(facts.length);
+        if (failFirstBatch) {
+          failFirstBatch = false;
+          const err = new Error('transient failure');
+          err.code = 'AI_UNAVAILABLE';
+          throw err;
+        }
+        return {
+          items: facts.map((f) => ({
+            seq: f.seq,
+            commentary: `${f.batter} gets ${f.totalRuns} runs off ${f.bowler}.`,
+          })),
+        };
+      },
+    };
+
+    const worker = new CommentaryWorker({
+      matchId: 'demo',
+      geminiService: mockGemini,
+      eventBus: matchEventBus,
+      batchSize: 5,
+      waitMs: 700,
+      baseRetryMs: 200,
+      maxAttempts: 4,
+    });
+
+    worker.start();
+    try {
+      // 1. Emit 5 balls spaced 40ms apart (total 160ms << 700ms waitMs).
+      // Should accumulate into a SINGLE batch of 5 and flush promptly after ball 5!
+      for (let i = 0; i < 5; i++) {
+        await simulateNextDelivery('demo', { outcome: 'single' });
+        await delay(40);
+      }
+      await delay(250);
+      expect(batchSizesSeen).toStrictEqual([5]);
+
+      // 2. Emit only 2 balls (< batchSize). Should NOT flush early, then flush as 1 batch of 2 after waitMs.
+      await simulateNextDelivery('demo', { outcome: 'dot' });
+      await simulateNextDelivery('demo', { outcome: 'four' });
+      await delay(200);
+      expect(batchSizesSeen).toStrictEqual([5]); // still waiting to accumulate!
+      await delay(750);
+      expect(batchSizesSeen).toStrictEqual([5, 2]);
+
+      // 3. Emit 1 ball whose first attempt fails transiently; worker must wake automatically at nextRetryAt with 0 new balls!
+      failFirstBatch = true;
+      await simulateNextDelivery('demo', { outcome: 'six' });
+      await delay(1400); // waitMs (700) + baseRetryMs (200) + processing margin
+
+      const seq8 = await Ball.findOne({ matchId: 'demo', seq: 8 }).lean();
+      expect(seq8.commentary.status).toBe('completed');
+      expect(seq8.commentary.attempts).toBe(2);
+
+      const backlog = await worker.getBacklogStats();
+      expect(backlog.completed).toBe(8);
+      expect(backlog.failed).toBe(0);
+      expect(backlog.workerStats.avgBallsPerBatch).toBe(2.25); // (5 + 2 + 1 + 1) / 4
+    } finally {
+      await worker.stop();
+    }
+  });
+
+  it('applies cooldown backoff on RATE_LIMITED (429) without retry-storming', async () => {
+    await simulateNextDelivery('demo', { outcome: 'dot' });
+    await simulateNextDelivery('demo', { outcome: 'four' });
+
+    const mockCoordinator = {
+      retries: 0,
+      rateLimited: 0,
+      schedule: async (fn) => {
+        try {
+          return await fn();
+        } catch (err) {
+          if (err?.code === 'RATE_LIMITED') mockCoordinator.rateLimited += 1;
+          throw err;
+        }
+      },
+      recordRetry: () => {
+        mockCoordinator.retries += 1;
+      },
+    };
+
+    let calls = 0;
+    const mockGemini = {
+      model: 'mock-flash-lite',
+      isConfigured: () => true,
+      generateStructuredJson: async () => {
+        calls += 1;
+        const err = new Error('quota exceeded');
+        err.code = 'RATE_LIMITED';
+        throw err;
+      },
+    };
+
+    const worker = new CommentaryWorker({
+      matchId: 'demo',
+      geminiService: mockGemini,
+      coordinator: mockCoordinator,
+      eventBus: matchEventBus,
+      batchSize: 5,
+      waitMs: 500,
+      baseRetryMs: 200,
+      rateLimitBackoffMs: 30000,
+      maxAttempts: 4,
+    });
+
+    const before = Date.now();
+    const res = await worker.runOnce();
+    expect(res).toMatchObject({ processed: 0, failed: 2 });
+    expect(calls).toBe(1);
+    expect(mockCoordinator.rateLimited).toBe(1);
+    expect(worker.cooldownUntilMs).toBeGreaterThanOrEqual(before + 29000);
+
+    const docs = await Ball.find({ matchId: 'demo' }).sort({ seq: 1 }).lean();
+    expect(docs[0].commentary.status).toBe('failed');
+    expect(docs[0].commentary.lastError).toBe('RATE_LIMITED');
+    expect(docs[0].commentary.nextRetryAt.getTime()).toBeGreaterThanOrEqual(before + 29000);
+  });
 });

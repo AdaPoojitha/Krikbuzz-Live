@@ -9,11 +9,24 @@ function sanitizeAiError(err, apiKey) {
   return msg.replace(/AIza[0-9A-Za-z\-_]{20,}/g, '[redacted-key]');
 }
 
-function isRetryableStatus(err) {
-  const status = err?.status ?? err?.statusCode ?? err?.code;
-  if (status === 429 || status === 503 || status === 504 || status === 500) return true;
+function isRateLimitedError(err) {
+  const status = err?.status ?? err?.statusCode;
+  if (status === 429) return true;
   const msg = String(err?.message || '').toLowerCase();
-  return msg.includes('timeout') || msg.includes('aborted') || msg.includes('unavailable') || msg.includes('rate');
+  return (
+    msg.includes('resource_exhausted') ||
+    msg.includes('exceeded your current quota') ||
+    msg.includes('rate limit') ||
+    msg.includes('quota exceeded')
+  );
+}
+
+function isRetryableStatus(err) {
+  if (isRateLimitedError(err)) return false; // Never immediately retry-storm a 429 quota error.
+  const status = err?.status ?? err?.statusCode ?? err?.code;
+  if (status === 503 || status === 504 || status === 500) return true;
+  const msg = String(err?.message || '').toLowerCase();
+  return msg.includes('timeout') || msg.includes('aborted') || msg.includes('unavailable');
 }
 
 function withTimeout(promise, timeoutMs) {
@@ -40,9 +53,21 @@ export function createGeminiService({
   maxRetries = 1,
 } = {}) {
   const client = apiKey ? new GoogleGenAI({ apiKey }) : null;
+  const usage = {
+    requests: 0,
+    succeeded: 0,
+    failed: 0,
+    promptTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+  };
 
   function isConfigured() {
     return Boolean(client);
+  }
+
+  function getUsage() {
+    return { ...usage };
   }
 
   async function generateText({
@@ -70,6 +95,7 @@ export function createGeminiService({
         if (responseMimeType) config.responseMimeType = responseMimeType;
         if (responseSchema) config.responseSchema = responseSchema;
 
+        usage.requests += 1;
         const response = await withTimeout(
           client.models.generateContent({
             model,
@@ -79,14 +105,26 @@ export function createGeminiService({
           timeoutMs
         );
 
+        const meta = response?.usageMetadata;
+        if (meta && typeof meta === 'object') {
+          if (Number.isFinite(meta.promptTokenCount)) usage.promptTokens += meta.promptTokenCount;
+          if (Number.isFinite(meta.candidatesTokenCount)) usage.outputTokens += meta.candidatesTokenCount;
+          if (Number.isFinite(meta.totalTokenCount)) usage.totalTokens += meta.totalTokenCount;
+        }
+
         const text = typeof response?.text === 'string' ? response.text : response?.text?.();
         if (!text || typeof text !== 'string') {
+          usage.failed += 1;
           throw new AppError(503, 'AI service returned an empty response', {
             code: 'AI_INVALID_RESPONSE',
           });
         }
+        usage.succeeded += 1;
         return text;
       } catch (err) {
+        if (!(err instanceof AppError)) {
+          usage.failed += 1;
+        }
         lastErr = err;
         if (attempt < maxRetries && isRetryableStatus(err)) {
           const backoffMs = 250 * Math.pow(2, attempt);
@@ -98,8 +136,13 @@ export function createGeminiService({
     }
 
     const sanitized = sanitizeAiError(lastErr, apiKey);
-    throw new AppError(503, 'AI moderation service is temporarily unavailable', {
-      code: lastErr?.code === 'AI_TIMEOUT' ? 'AI_TIMEOUT' : 'AI_UNAVAILABLE',
+    const rateLimited = isRateLimitedError(lastErr);
+    throw new AppError(503, 'AI service is temporarily unavailable', {
+      code: rateLimited
+        ? 'RATE_LIMITED'
+        : lastErr?.code === 'AI_TIMEOUT'
+          ? 'AI_TIMEOUT'
+          : 'AI_UNAVAILABLE',
       details: [{ field: 'ai', message: sanitized.slice(0, 120) }],
     });
   }
@@ -113,8 +156,9 @@ export function createGeminiService({
     try {
       return JSON.parse(raw);
     } catch {
-      throw new AppError(503, 'AI moderation returned malformed JSON', {
+      throw new AppError(503, 'AI service returned malformed JSON', {
         code: 'AI_INVALID_RESPONSE',
+        details: [{ field: 'ai', message: `Malformed JSON (${raw.length} chars)` }],
       });
     }
   }
@@ -124,6 +168,7 @@ export function createGeminiService({
     timeoutMs,
     maxRetries,
     isConfigured,
+    getUsage,
     generateText,
     generateStructuredJson,
   };

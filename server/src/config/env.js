@@ -61,7 +61,7 @@ const envSchema = z.object({
     }, z.boolean())
     .default(true),
   COMMENTARY_BATCH_SIZE: z.coerce.number().int().min(1).max(10).default(5),
-  COMMENTARY_BATCH_WAIT_MS: z.coerce.number().int().min(200).max(15000).default(1500),
+  COMMENTARY_BATCH_WAIT_MS: z.coerce.number().int().min(200).max(60000).default(13000),
   COMMENTARY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(4),
   ASK_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(60).default(15),
   ASK_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(300000).default(60000),

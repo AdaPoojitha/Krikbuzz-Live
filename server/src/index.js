@@ -64,7 +64,7 @@ async function startServer() {
     });
     commentaryWorker.start();
     console.log(
-      `[commentary] Worker started (model=${env.GEMINI_MODEL}, batchSize=${env.COMMENTARY_BATCH_SIZE})`
+      `[commentary] Worker started (model=${env.GEMINI_MODEL}, batchSize=${env.COMMENTARY_BATCH_SIZE}, waitMs=${env.COMMENTARY_BATCH_WAIT_MS})`
     );
   } else {
     console.log(
