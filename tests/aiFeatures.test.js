@@ -83,6 +83,14 @@ describe('Phase 7 Grounded AI Commentary & Ask the Match (MOCKED AI + isolated M
     expect(validateCommentaryLine(fourBall, 'Cracking cover drive as the crowd roars!').valid).toBe(false);
     expect(validateCommentaryLine(fourBall, 'Scores 99 runs on that ball!').valid).toBe(false);
     expect(validateCommentaryLine(fourBall, 'Wicket! Bowled out!').valid).toBe(false);
+    expect(validateCommentaryLine(fourBall, 'Bowler takes the wicket with a wide delivery.').valid).toBe(false);
+    expect(validateCommentaryLine(fourBall, 'A no-ball delivery gives 4 runs.').valid).toBe(false);
+    expect(validateCommentaryLine(fourBall, 'Bowler takes a wicket on that ball.').valid).toBe(false);
+
+    const dotBall = { ...fourBall, runsOffBat: 0, totalRuns: 0 };
+    expect(validateCommentaryLine(dotBall, 'R. Sharma took a single (1 run) in the 1st ball.').valid).toBe(false);
+    const singleBall = { ...fourBall, runsOffBat: 1, totalRuns: 1 };
+    expect(validateCommentaryLine(singleBall, 'R. Sharma took a double (2 runs) after a dot ball.').valid).toBe(false);
 
     const wideBall = {
       ...fourBall,
@@ -119,8 +127,8 @@ describe('Phase 7 Grounded AI Commentary & Ask the Match (MOCKED AI + isolated M
           items: facts.map((f) => ({
             seq: f.seq,
             commentary: f.extraType === 'wide'
-              ? `${f.bowler} bowls a wide for ${f.extras} extra run.`
-              : `${f.batter} gets ${f.totalRuns} runs off ${f.bowler}.`,
+              ? `${f.bowler} bowls a wide for ${f.runs} extra run.`
+              : `${f.batter} gets ${f.runs} runs off ${f.bowler}.`,
           })),
         };
       },
@@ -318,7 +326,7 @@ describe('Phase 7 Grounded AI Commentary & Ask the Match (MOCKED AI + isolated M
         return {
           items: facts.map((f) => ({
             seq: f.seq,
-            commentary: `${f.batter} gets ${f.totalRuns} runs off ${f.bowler}.`,
+            commentary: `${f.batter} gets ${f.runs} runs off ${f.bowler}.`,
           })),
         };
       },

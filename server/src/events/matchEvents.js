@@ -59,13 +59,14 @@ class MatchEventBus extends EventEmitter {
     });
   }
 
-  publishCommentary({ matchId, seq, commentary, model, generatedAt }) {
+  publishCommentary({ matchId, seq, commentary, model, source = null, generatedAt }) {
     this.emit('commentary', {
       type: 'commentary',
       matchId,
       seq,
       commentary,
       model,
+      source,
       generatedAt,
     });
   }

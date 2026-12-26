@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { Ball } from '../models/Ball.js';
-import { validateCommentaryLine } from '../utils/commentaryValidator.js';
+import {
+  validateCommentaryLine,
+  classifyDeliveryKey,
+  validateConstrainedLead,
+  composeConstrainedCommentary,
+} from '../utils/commentaryValidator.js';
 import { matchEventBus } from '../events/matchEvents.js';
 import { defaultAiCoordinator } from './aiCoordinator.js';
 
@@ -13,38 +18,57 @@ const batchOutputSchema = z.object({
   ),
 });
 
-const COMMENTARY_SYSTEM_INSTRUCTION = [
-  'You are a concise cricket ball-by-ball commentary writer.',
-  'Generate EXACTLY ONE short factual commentary sentence (10-22 words) for each ball in the JSON input.',
-  'STRICT GROUNDING RULES:',
-  '- Use ONLY the explicit fields provided for THAT specific ball (batter, bowler, runsOffBat, extras, extraType, totalRuns, wicket, over, delivery, scoreAfter).',
-  '- NEVER invent shot types (no cover drive, pull, yorker, bouncer), field positions (no mid-wicket, long-on, slip), weather, pitch conditions, or crowd reactions.',
-  '- NEVER confuse a four with a six, or claim a wicket when isWicket is false.',
-  '- For wide deliveries include the word "wide". For no-ball deliveries include "no-ball".',
-  '- NEVER mix facts across different ball seq numbers.',
-  '- Return ONLY JSON matching: { "items": [ { "seq": number, "commentary": string } ] }.',
+const constrainedBatchOutputSchema = z.object({
+  items: z.array(
+    z.object({
+      seq: z.number().int().positive(),
+      lead: z.string(),
+    })
+  ),
+});
+
+const CONSTRAINED_SYSTEM_INSTRUCTION = [
+  'For each cricket ball event, write a fresh 3-6 word reaction phrase (field: lead).',
+  'Rules: plain English words only, NO numbers, NO player names, NO shot/field/weather/crowd words,',
+  'and NO outcome nouns (do not say dot, single, double, triple, four, six, boundary, wide, no-ball, wicket, or out).',
+  'Match tone to event: calm/pressure for dot, steady/busy for single/double/triple, energetic/crisp for four/six,',
+  'disciplined/costly for wide/noball, dramatic/crucial for wicket.',
+  'Return JSON only: { "items": [ { "seq": number, "lead": string } ] }.',
 ].join('\n');
 
+const COMMENTARY_SYSTEM_INSTRUCTION = [
+  'Write exactly one short factual cricket commentary line (8-16 words) per input ball.',
+  'State only the exact batter, bowler, event, runs, and scoreAfter given for that seq.',
+  'Do not add shot types, field positions, weather, crowd noise, or unmentioned events.',
+  'Return JSON only: { "items": [ { "seq": number, "commentary": string } ] }.',
+].join('\n');
+
+function describeDeliveryEvent(doc) {
+  if (doc.wicket?.isWicket) return `wicket (${doc.wicket.type || 'out'}, ${doc.wicket.batterOut || doc.batter} out)`;
+  if (doc.extraType === 'wide') return `wide (+${doc.extras} extra)`;
+  if (doc.extraType === 'noball') return `no-ball (+${doc.extras} extra)`;
+  if (doc.runsOffBat === 0) return 'dot ball (0 runs)';
+  if (doc.runsOffBat === 1) return 'single (1 run)';
+  if (doc.runsOffBat === 2) return 'double (2 runs)';
+  if (doc.runsOffBat === 3) return 'triple (3 runs)';
+  if (doc.runsOffBat === 4) return 'four (4 runs)';
+  if (doc.runsOffBat === 6) return 'six (6 runs)';
+  return `${doc.totalRuns} runs`;
+}
+
 function buildBallFacts(doc) {
-  return {
+  const facts = {
     seq: doc.seq,
-    over: doc.over,
-    delivery: doc.delivery,
+    ball: `${doc.over}.${doc.delivery}`,
     batter: doc.batter,
     bowler: doc.bowler,
-    runsOffBat: doc.runsOffBat,
-    extras: doc.extras,
-    extraType: doc.extraType ?? null,
-    totalRuns: doc.totalRuns,
-    isWicket: Boolean(doc.wicket?.isWicket),
-    dismissalType: doc.wicket?.type ?? null,
-    batterOut: doc.wicket?.batterOut ?? null,
-    scoreAfter: {
-      runs: doc.scoreAfter.runs,
-      wickets: doc.scoreAfter.wickets,
-      overs: doc.scoreAfter.overs,
-    },
+    event: describeDeliveryEvent(doc),
+    runs: doc.totalRuns,
+    scoreAfter: `${doc.scoreAfter.runs}/${doc.scoreAfter.wickets} (${doc.scoreAfter.overs})`,
   };
+  if (doc.extraType) facts.extraType = doc.extraType;
+  if (doc.wicket?.isWicket) facts.out = doc.wicket.batterOut || doc.batter;
+  return facts;
 }
 
 /**
@@ -59,6 +83,7 @@ export class CommentaryWorker {
     matchId = 'demo',
     aiService,
     geminiService,
+    mode = 'auto',
     eventBus = matchEventBus,
     coordinator = defaultAiCoordinator,
     batchSize = 5,
@@ -70,6 +95,12 @@ export class CommentaryWorker {
     this.matchId = matchId;
     this.aiService = aiService || geminiService;
     this.geminiService = this.aiService; // Backwards-compatible alias for existing callers/tests.
+    this.mode =
+      mode === 'full' || mode === 'constrained'
+        ? mode
+        : this.aiService?.provider === 'ollama'
+          ? 'constrained'
+          : 'full';
     this.eventBus = eventBus;
     this.coordinator = coordinator;
     this.batchSize = batchSize;
@@ -351,36 +382,67 @@ export class CommentaryWorker {
       const requestedSeqs = new Set(batch.map((b) => b.seq));
       const ballBySeq = new Map(batch.map((b) => [b.seq, b]));
 
+      const isConstrained = this.mode === 'constrained';
       let rawResult;
       try {
-        const prompt =
-          'Generate one short factual commentary line for each ball below:\n' +
-          JSON.stringify(batch.map(buildBallFacts));
+        const payload = isConstrained
+          ? batch.map((doc) => ({ seq: doc.seq, event: classifyDeliveryKey(doc) }))
+          : batch.map(buildBallFacts);
+
+        const prompt = isConstrained
+          ? 'Write one short reaction phrase (lead) for each seq:\n' + JSON.stringify(payload)
+          : 'Generate one short factual commentary line for each ball below:\n' + JSON.stringify(payload);
+
+        const responseSchema = isConstrained
+          ? {
+              type: 'object',
+              properties: {
+                items: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      seq: { type: 'integer' },
+                      lead: { type: 'string' },
+                    },
+                    required: ['seq', 'lead'],
+                  },
+                },
+              },
+              required: ['items'],
+            }
+          : {
+              type: 'object',
+              properties: {
+                items: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      seq: { type: 'integer' },
+                      commentary: { type: 'string' },
+                    },
+                    required: ['seq', 'commentary'],
+                  },
+                },
+              },
+              required: ['items'],
+            };
 
         rawResult = await this.coordinator.schedule(
           () =>
             this.geminiService.generateStructuredJson({
-              systemInstruction: COMMENTARY_SYSTEM_INSTRUCTION,
+              systemInstruction: isConstrained
+                ? CONSTRAINED_SYSTEM_INSTRUCTION
+                : COMMENTARY_SYSTEM_INSTRUCTION,
               prompt,
-              temperature: 0.2,
-              maxOutputTokens: Math.min(2048, Math.max(512, batch.length * 160)),
-              responseSchema: {
-                type: 'object',
-                properties: {
-                  items: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        seq: { type: 'integer' },
-                        commentary: { type: 'string' },
-                      },
-                      required: ['seq', 'commentary'],
-                    },
-                  },
-                },
-                required: ['items'],
-              },
+              temperature: isConstrained ? 0.35 : 0.2,
+              maxOutputTokens: isConstrained
+                ? Math.min(320, Math.max(96, batch.length * 36))
+                : this.aiService?.provider === 'ollama'
+                  ? Math.min(512, Math.max(120, batch.length * 48))
+                  : Math.min(2048, Math.max(512, batch.length * 160)),
+              responseSchema,
             }),
           { priority: 'low' }
         );
@@ -396,7 +458,7 @@ export class CommentaryWorker {
         return { processed: 0, failed: batch.length };
       }
 
-      const parsed = batchOutputSchema.safeParse(rawResult);
+      const parsed = (isConstrained ? constrainedBatchOutputSchema : batchOutputSchema).safeParse(rawResult);
       if (!parsed.success) {
         this.stats.batchFailures += 1;
         this._recordError('invalid_batch_schema', parsed.error.issues[0]?.message);
@@ -419,7 +481,7 @@ export class CommentaryWorker {
           continue;
         }
         seenSeqs.add(item.seq);
-        validItemBySeq.set(item.seq, item.commentary);
+        validItemBySeq.set(item.seq, isConstrained ? item.lead : item.commentary);
       }
 
       let completedCount = 0;
@@ -437,27 +499,47 @@ export class CommentaryWorker {
           continue;
         }
 
-        const candidateText = validItemBySeq.get(doc.seq);
-        const validation = validateCommentaryLine(ballBySeq.get(doc.seq), candidateText);
-        if (!validation.valid) {
-          this.stats.rejectedValidation += 1;
-          this._recordError('validation_rejected', validation.reason);
-          await this._markRetryable(doc, validation.reason);
-          retryCount += 1;
-          continue;
+        const candidateRaw = validItemBySeq.get(doc.seq);
+        const sourceBall = ballBySeq.get(doc.seq);
+        let finalText;
+
+        if (isConstrained) {
+          const leadCheck = validateConstrainedLead(sourceBall, candidateRaw);
+          if (!leadCheck.valid) {
+            this.stats.rejectedValidation += 1;
+            this._recordError('validation_rejected', leadCheck.reason);
+            await this._markRetryable(doc, leadCheck.reason);
+            retryCount += 1;
+            continue;
+          }
+          finalText = composeConstrainedCommentary(sourceBall, leadCheck.lead);
+        } else {
+          const validation = validateCommentaryLine(sourceBall, candidateRaw);
+          if (!validation.valid) {
+            this.stats.rejectedValidation += 1;
+            this._recordError('validation_rejected', validation.reason);
+            await this._markRetryable(doc, validation.reason);
+            retryCount += 1;
+            continue;
+          }
+          finalText = validation.text;
         }
 
         const generatedAt = new Date();
         const rawModel = this.aiService.model || 'gemini-3.5-flash-lite';
         const modelName =
-          this.aiService.provider === 'ollama' ? `ollama:${rawModel}` : rawModel;
+          this.aiService.provider === 'ollama'
+            ? `ollama:${rawModel}${isConstrained ? '#constrained' : ''}`
+            : `${rawModel}${isConstrained ? '#constrained' : ''}`;
+        const commentarySource = isConstrained ? 'ai_constrained' : 'ai_generated';
         const updateRes = await Ball.updateOne(
           { _id: doc._id, 'commentary.status': 'processing' },
           {
             $set: {
               'commentary.status': 'completed',
-              'commentary.text': validation.text,
+              'commentary.text': finalText,
               'commentary.model': modelName,
+              'commentary.source': commentarySource,
               'commentary.generatedAt': generatedAt,
               'commentary.nextRetryAt': null,
               'commentary.lastError': null,
@@ -471,8 +553,9 @@ export class CommentaryWorker {
           this.eventBus.publishCommentary({
             matchId: doc.matchId,
             seq: doc.seq,
-            commentary: validation.text,
+            commentary: finalText,
             model: modelName,
+            source: commentarySource,
             generatedAt: generatedAt.toISOString(),
           });
         }

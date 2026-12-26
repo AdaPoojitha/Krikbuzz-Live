@@ -35,6 +35,11 @@ const commentarySchema = new mongoose.Schema(
       default: 'pending',
     },
     model: { type: String, default: null },
+    source: {
+      type: String,
+      enum: ['ai_generated', 'ai_constrained', null],
+      default: null,
+    },
     generatedAt: { type: Date, default: null },
     attempts: { type: Number, default: 0 },
     nextRetryAt: { type: Date, default: null },
@@ -123,6 +128,7 @@ export function serializeBall(doc) {
     commentary: doc.commentary?.text ?? null,
     commentaryStatus: doc.commentary?.status ?? 'pending',
     commentaryModel: doc.commentary?.model ?? null,
+    commentarySource: doc.commentary?.source ?? null,
     timestamp: doc.timestamp instanceof Date ? doc.timestamp.toISOString() : doc.timestamp,
   };
 }

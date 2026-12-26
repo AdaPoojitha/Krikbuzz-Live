@@ -49,15 +49,31 @@ export function validateCommentaryLine(ball, rawText) {
 
   const lower = text.toLowerCase();
 
-  // Contradiction guards
+  // Contradiction guards (both directions: never omit real events, never invent false events)
   if (ball.wicket?.isWicket) {
     if (/\b(dot ball|no wicket|survives|safe at the crease)\b/.test(lower)) {
       return { valid: false, reason: 'Contradicts wicket outcome' };
     }
   } else {
-    if (/\b(wicket!|out!|dismissed|bowled out|caught out|lbw out|run out)\b/.test(lower)) {
+    if (/\b(wicket|wicket!|takes a wicket|takes the wicket|out!|dismissed|bowled out|caught out|lbw out|run out)\b/.test(lower)) {
       return { valid: false, reason: 'Claims wicket on non-wicket delivery' };
     }
+  }
+
+  if (ball.extraType === 'wide') {
+    if (!/\bwide\b/.test(lower)) {
+      return { valid: false, reason: 'Wide ball commentary must mention wide' };
+    }
+  } else if (/\bwide\b/.test(lower)) {
+    return { valid: false, reason: 'Claims wide on non-wide delivery' };
+  }
+
+  if (ball.extraType === 'noball') {
+    if (!/\bno[- ]ball\b/.test(lower)) {
+      return { valid: false, reason: 'No-ball commentary must mention no-ball' };
+    }
+  } else if (/\bno[- ]ball\b/.test(lower)) {
+    return { valid: false, reason: 'Claims no-ball on legal delivery' };
   }
 
   if (ball.runsOffBat === 4 && /\b(six!|a six|hits six|for six|maximum)\b/.test(lower)) {
@@ -66,17 +82,19 @@ export function validateCommentaryLine(ball, rawText) {
   if (ball.runsOffBat === 6 && /\b(four!|a four|hits four|for four)\b/.test(lower)) {
     return { valid: false, reason: 'Describes a six as a four' };
   }
-  if (ball.runsOffBat === 0 && ball.extras === 0 && !ball.wicket?.isWicket) {
-    if (/\b(boundary|four!|six!|maximum|for four|for six)\b/.test(lower)) {
-      return { valid: false, reason: 'Describes a dot ball as a boundary' };
+  if (!ball.extraType && !ball.wicket?.isWicket) {
+    if (ball.runsOffBat === 0 && /\b(single|double|triple|boundary|four!|six!|maximum|for four|for six|1 run|2 runs|3 runs|4 runs|6 runs)\b/.test(lower)) {
+      return { valid: false, reason: 'Describes a dot ball with runs' };
     }
-  }
-
-  if (ball.extraType === 'wide' && !/\bwide\b/.test(lower)) {
-    return { valid: false, reason: 'Wide ball commentary must mention wide' };
-  }
-  if (ball.extraType === 'noball' && !/\bno[- ]ball\b/.test(lower)) {
-    return { valid: false, reason: 'No-ball commentary must mention no-ball' };
+    if (ball.runsOffBat === 1 && /\b(double|triple|boundary|for four|for six|2 runs|3 runs|4 runs|6 runs)\b/.test(lower)) {
+      return { valid: false, reason: 'Describes a single with wrong run count' };
+    }
+    if (ball.runsOffBat === 2 && /\b(single|triple|boundary|for four|for six|1 run|3 runs|4 runs|6 runs)\b/.test(lower)) {
+      return { valid: false, reason: 'Describes a double with wrong run count' };
+    }
+    if (ball.runsOffBat === 3 && /\b(single|double|boundary|for four|for six|1 run|2 runs|4 runs|6 runs)\b/.test(lower)) {
+      return { valid: false, reason: 'Describes a triple with wrong run count' };
+    }
   }
 
   // Reject fabricated numbers not matching any fact on this ball
@@ -89,4 +107,120 @@ export function validateCommentaryLine(ball, rawText) {
   }
 
   return { valid: true, text };
+}
+
+/**
+ * Compact canonical delivery event key sent to small local LLMs in constrained mode.
+ */
+export function classifyDeliveryKey(ball) {
+  if (ball.wicket?.isWicket) return `wicket_${ball.wicket.type || 'out'}`.replace(/\s+/g, '_');
+  if (ball.extraType === 'wide') return 'wide';
+  if (ball.extraType === 'noball') return 'noball';
+  if (ball.runsOffBat === 0) return 'dot';
+  if (ball.runsOffBat === 1) return 'single';
+  if (ball.runsOffBat === 2) return 'double';
+  if (ball.runsOffBat === 3) return 'triple';
+  if (ball.runsOffBat === 4) return 'four';
+  if (ball.runsOffBat === 6) return 'six';
+  return 'runs';
+}
+
+const LEAD_FORBIDDEN_EVENT_WORDS =
+  /\b(wide|wides|no[- ]?ball|wicket|wickets|out|dismissed|bowled|caught|lbw|stumped|run out|four|fours|six|sixes|boundary|boundaries|maximum|dot|dots|single|singles|double|doubles|triple|triples|century|fifty|hat[- ]?trick|extra|extras|sim)\b/i;
+
+const LEAD_DOT_CONTRADICTIONS =
+  /\b(big hit|massive|huge|crushing|smashes|blasts|launches|breakthrough|blow|strikes|huge moment|fireworks|explodes)\b/i;
+
+const LEAD_ACTION_CONTRADICTIONS =
+  /\b(quiet|calm|dot|no progress|stalls|dry spell|nothing doing|tight defense)\b/i;
+
+/**
+ * Validates a short AI-generated lead phrase (2-8 words, zero digits,
+ * zero event/outcome nouns, zero invented cricket details) used in
+ * `constrained` mode alongside verified database ball facts.
+ */
+export function validateConstrainedLead(ball, rawLead) {
+  if (typeof rawLead !== 'string') {
+    return { valid: false, reason: 'Lead phrase must be a string' };
+  }
+
+  // Strip surrounding quotes/punctuation noise cleanly.
+  const lead = rawLead
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .replace(/[.!?,;:—–-]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (lead.length < 6 || lead.length > 56) {
+    return { valid: false, reason: 'Lead length out of range (6-56 chars)' };
+  }
+
+  const words = lead.split(' ');
+  if (words.length < 2 || words.length > 8) {
+    return { valid: false, reason: 'Lead word count out of range (2-8 words)' };
+  }
+
+  if (/\d/.test(lead)) {
+    return { valid: false, reason: 'Lead must not contain digits' };
+  }
+
+  if (!/^[A-Za-z][A-Za-z' -]*$/.test(lead)) {
+    return { valid: false, reason: 'Lead contains disallowed characters' };
+  }
+
+  for (const pattern of FORBIDDEN_HALLUCINATION_PATTERNS) {
+    if (pattern.test(lead)) {
+      return { valid: false, reason: `Lead contains invented cricket detail (${pattern})` };
+    }
+  }
+
+  if (LEAD_FORBIDDEN_EVENT_WORDS.test(lead)) {
+    return { valid: false, reason: 'Lead must not repeat or invent delivery event words' };
+  }
+
+  const lower = lead.toLowerCase();
+  const isDot = !ball.wicket?.isWicket && !ball.extraType && ball.runsOffBat === 0;
+  const isBigEvent = Boolean(ball.wicket?.isWicket) || ball.runsOffBat >= 4;
+
+  if (isDot && LEAD_DOT_CONTRADICTIONS.test(lower)) {
+    return { valid: false, reason: 'Lead tone contradicts dot delivery' };
+  }
+  if (isBigEvent && LEAD_ACTION_CONTRADICTIONS.test(lower)) {
+    return { valid: false, reason: 'Lead tone contradicts boundary/wicket' };
+  }
+
+  // Ensure proper sentence casing without trailing punctuation.
+  const normalized = lead.charAt(0).toUpperCase() + lead.slice(1);
+  return { valid: true, lead: normalized };
+}
+
+/**
+ * Renders an authoritative verified fact clause directly from the stored MongoDB
+ * Ball document, prefixed by the validated AI-authored lead phrase.
+ */
+export function composeConstrainedCommentary(ball, validatedLead) {
+  const score = `${ball.scoreAfter.runs}/${ball.scoreAfter.wickets}, ${ball.scoreAfter.overs}`;
+  let factClause;
+
+  if (ball.wicket?.isWicket) {
+    const type = ball.wicket.type || 'out';
+    const outBatter = ball.wicket.batterOut || ball.batter;
+    factClause = `WICKET (${type}), ${outBatter} out off ${ball.bowler}`;
+  } else if (ball.extraType === 'wide') {
+    factClause = `wide by ${ball.bowler}, +${ball.extras} extra${ball.extras === 1 ? '' : 's'}`;
+  } else if (ball.extraType === 'noball') {
+    factClause = `no-ball by ${ball.bowler}, +${ball.extras} extra${ball.extras === 1 ? '' : 's'}`;
+  } else if (ball.runsOffBat === 0) {
+    factClause = `${ball.batter} plays a dot ball off ${ball.bowler}`;
+  } else if (ball.runsOffBat === 1) {
+    factClause = `${ball.batter} takes 1 run off ${ball.bowler}`;
+  } else if (ball.runsOffBat === 4) {
+    factClause = `${ball.batter} hits 4 runs off ${ball.bowler}`;
+  } else if (ball.runsOffBat === 6) {
+    factClause = `${ball.batter} hits 6 runs off ${ball.bowler}`;
+  } else {
+    factClause = `${ball.batter} takes ${ball.runsOffBat} runs off ${ball.bowler}`;
+  }
+
+  return `${validatedLead} — ${factClause}. (${score})`;
 }

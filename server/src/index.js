@@ -57,6 +57,7 @@ async function startServer() {
     commentaryWorker = new CommentaryWorker({
       matchId: DEMO_MATCH_ID,
       aiService: commentaryAi,
+      mode: env.COMMENTARY_MODE,
       eventBus: matchEventBus,
       coordinator: defaultAiCoordinator,
       batchSize: env.COMMENTARY_BATCH_SIZE,
@@ -65,7 +66,7 @@ async function startServer() {
     });
     commentaryWorker.start();
     console.log(
-      `[commentary] Worker started (provider=${aiProviders.names.commentary}, model=${commentaryAi.model}, batchSize=${env.COMMENTARY_BATCH_SIZE}, waitMs=${env.COMMENTARY_BATCH_WAIT_MS})`
+      `[commentary] Worker started (provider=${aiProviders.names.commentary}, mode=${commentaryWorker.mode}, model=${commentaryAi.model}, batchSize=${env.COMMENTARY_BATCH_SIZE}, waitMs=${env.COMMENTARY_BATCH_WAIT_MS})`
     );
   } else {
     console.log(

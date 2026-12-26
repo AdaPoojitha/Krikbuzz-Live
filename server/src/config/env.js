@@ -52,6 +52,7 @@ const envSchema = z.object({
   // Per-feature AI provider selection ('gemini' | 'ollama').
   // Zero-budget VM deployments set COMMENTARY_PROVIDER=ollama and keep MODERATION/ASK on gemini.
   COMMENTARY_PROVIDER: z.enum(['gemini', 'ollama']).default('gemini'),
+  COMMENTARY_MODE: z.enum(['auto', 'full', 'constrained']).default('auto'),
   MODERATION_PROVIDER: z.enum(['gemini', 'ollama']).default('gemini'),
   ASK_PROVIDER: z.enum(['gemini', 'ollama']).default('gemini'),
   OLLAMA_ENABLED: z

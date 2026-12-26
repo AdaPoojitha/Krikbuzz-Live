@@ -22,6 +22,7 @@
  *   BENCH_MONGODB_URI=mongodb://127.0.0.1:27017/krikbuzz_bench?replicaSet=rs0
  */
 
+import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -47,6 +48,18 @@ const BENCH_WS_CLIENTS = Number(process.env.BENCH_WS_CLIENTS || 20);
 const BENCH_SIM_INTERVAL_MS = Number(process.env.BENCH_SIM_INTERVAL_MS || 2800);
 const BENCH_BATCH_SIZE = Number(process.env.BENCH_BATCH_SIZE || 5);
 const BENCH_BATCH_WAIT_MS = Number(process.env.BENCH_BATCH_WAIT_MS || 13000);
+const BENCH_COMMENTARY_MODE = process.env.BENCH_COMMENTARY_MODE || 'constrained';
+
+function readSwapUsedMB() {
+  try {
+    const raw = fs.readFileSync('/proc/meminfo', 'utf8');
+    const totalKb = Number((raw.match(/^SwapTotal:\s+(\d+)/m) || [])[1] || 0);
+    const freeKb = Number((raw.match(/^SwapFree:\s+(\d+)/m) || [])[1] || 0);
+    return Number(((totalKb - freeKb) / 1024).toFixed(1));
+  } catch {
+    return 0;
+  }
+}
 
 function mb(bytes) {
   return Number((bytes / (1024 * 1024)).toFixed(1));
@@ -117,6 +130,7 @@ async function main() {
   const worker = new CommentaryWorker({
     matchId: 'demo',
     aiService: ollama,
+    mode: BENCH_COMMENTARY_MODE,
     eventBus: matchEventBus,
     coordinator,
     batchSize: BENCH_BATCH_SIZE,
@@ -169,12 +183,13 @@ async function main() {
     ballTimes.set(evt.seq, ts);
   };
   const onCommentary = (evt) => {
+    if (evt?.matchId !== 'demo') return;
     const gen = evt?.generatedAt ? new Date(evt.generatedAt).getTime() : Date.now();
     const start = ballTimes.get(evt.seq);
     if (start) commentaryLagsMs.push(Math.max(0, gen - start));
   };
   matchEventBus.on('ball:demo', onBall);
-  matchEventBus.on('commentary:demo', onCommentary);
+  matchEventBus.on('commentary', onCommentary);
 
   const memStart = {
     totalMB: mb(os.totalmem()),
@@ -186,10 +201,14 @@ async function main() {
 
   let minFreeMB = memStart.freeMB;
   let peakNodeRssMB = memStart.nodeRssMB;
+  let maxSwapUsedMB = readSwapUsedMB();
+  let peakLoad1m = os.loadavg()[0] || 0;
   const resourceTimer = setInterval(() => {
     minFreeMB = Math.min(minFreeMB, mb(os.freemem()));
     peakNodeRssMB = Math.max(peakNodeRssMB, mb(process.memoryUsage().rss));
-  }, 2000);
+    maxSwapUsedMB = Math.max(maxSwapUsedMB, readSwapUsedMB());
+    peakLoad1m = Math.max(peakLoad1m, os.loadavg()[0] || 0);
+  }, 5000);
   if (typeof resourceTimer.unref === 'function') resourceTimer.unref();
 
   const simulator = new MatchSimulator({
@@ -229,9 +248,37 @@ async function main() {
     const avg = (arr) => (arr.length ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length) : 0);
     const sampleCommentaries = await Ball.find({ matchId: 'demo', 'commentary.status': 'completed' })
       .sort({ seq: 1 })
-      .limit(5)
-      .select({ seq: 1, totalRuns: 1, extraType: 1, 'commentary.text': 1, 'commentary.model': 1 })
+      .limit(8)
+      .select({
+        seq: 1,
+        totalRuns: 1,
+        extraType: 1,
+        wicket: 1,
+        'commentary.text': 1,
+        'commentary.model': 1,
+        'commentary.source': 1,
+      })
       .lean();
+
+    // Programmatic fact integrity verification against authoritative DB records
+    const allCompleted = await Ball.find({ matchId: 'demo', 'commentary.status': 'completed' })
+      .select({ seq: 1, runsOffBat: 1, extras: 1, extraType: 1, wicket: 1, scoreAfter: 1, 'commentary.text': 1 })
+      .lean();
+    let factCheckPassed = 0;
+    let factCheckFailed = 0;
+    for (const b of allCompleted) {
+      const t = b.commentary?.text || '';
+      const scoreToken = `(${b.scoreAfter.runs}/${b.scoreAfter.wickets}, ${b.scoreAfter.overs})`;
+      const hasScore = t.includes(scoreToken);
+      const wideOk = b.extraType === 'wide' ? /\bwide\b/i.test(t) : !/\bwide\b/i.test(t);
+      const noballOk = b.extraType === 'noball' ? /\bno-ball\b/i.test(t) : !/\bno-ball\b/i.test(t);
+      const wicketOk = b.wicket?.isWicket ? /WICKET/.test(t) : !/\bwicket\b/i.test(t);
+      if (hasScore && wideOk && noballOk && wicketOk) factCheckPassed += 1;
+      else factCheckFailed += 1;
+    }
+
+    const totalInferenceMs = ollamaUsage.totalDurationMs;
+    const dutyCyclePct = elapsedSec > 0 ? Number(((totalInferenceMs / (elapsedSec * 1000)) * 100).toFixed(1)) : 0;
 
     console.log(
       JSON.stringify(
@@ -239,9 +286,11 @@ async function main() {
           host: {
             cpus: os.cpus().length,
             loadAvg: os.loadavg().map((n) => Number(n.toFixed(2))),
+            peakLoad1m: Number(peakLoad1m.toFixed(2)),
             totalRamMB: memStart.totalMB,
             freeRamStartMB: memStart.freeMB,
             freeRamMinMB: minFreeMB,
+            maxSwapUsedMB,
             nodeRssStartMB: memStart.nodeRssMB,
             nodeRssPeakMB: peakNodeRssMB,
             nodeCpuUserSec: Number((cpuDelta.user / 1e6).toFixed(2)),
@@ -250,12 +299,14 @@ async function main() {
           },
           ollama: {
             model: OLLAMA_MODEL,
+            mode: BENCH_COMMENTARY_MODE,
             numCtx: OLLAMA_NUM_CTX,
             ...ollamaUsage,
             avgMsPerRequest:
               ollamaUsage.requests > 0
                 ? Math.round(ollamaUsage.totalDurationMs / ollamaUsage.requests)
                 : 0,
+            inferenceDutyCyclePct: dutyCyclePct,
           },
           commentary: {
             totalBalls,
@@ -267,6 +318,8 @@ async function main() {
               totalBalls > 0 ? Number(((backlog.completed / totalBalls) * 100).toFixed(1)) : 0,
             factualValidationPassPct: factualPassPct,
             rejectedValidation: backlog.workerStats.rejectedValidation,
+            programmaticFactCheckPassed: factCheckPassed,
+            programmaticFactCheckFailed: factCheckFailed,
             avgBallsPerBatch: backlog.workerStats.avgBallsPerBatch,
             batchSizeDistribution: backlog.workerStats.batchSizeDistribution,
             errorCounts: backlog.workerStats.errorCounts,
@@ -294,7 +347,9 @@ async function main() {
             seq: s.seq,
             totalRuns: s.totalRuns,
             extraType: s.extraType,
+            isWicket: Boolean(s.wicket?.isWicket),
             model: s.commentary?.model,
+            source: s.commentary?.source,
             text: s.commentary?.text,
           })),
         },
@@ -305,7 +360,7 @@ async function main() {
   } finally {
     clearInterval(resourceTimer);
     matchEventBus.off('ball:demo', onBall);
-    matchEventBus.off('commentary:demo', onCommentary);
+    matchEventBus.off('commentary', onCommentary);
     for (const ws of wsClients) ws.close();
     await simulator.stop();
     await worker.stop();

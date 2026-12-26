@@ -269,8 +269,8 @@ describe('Phase 9.2 Hybrid AI Provider Adapter & Ollama Service (MOCKED — zero
                   seq: f.seq,
                   commentary:
                     f.extraType === 'wide'
-                      ? `${f.bowler} bowls a wide for ${f.extras} extra run.`
-                      : `${f.batter} adds ${f.totalRuns} runs off ${f.bowler}.`,
+                      ? `${f.bowler} bowls a wide for ${f.runs} extra run.`
+                      : `${f.batter} adds ${f.runs} runs off ${f.bowler}.`,
                 };
               }),
             }),
@@ -292,6 +292,7 @@ describe('Phase 9.2 Hybrid AI Provider Adapter & Ollama Service (MOCKED — zero
     const worker = new CommentaryWorker({
       matchId: 'demo',
       aiService: ollama,
+      mode: 'full',
       eventBus: matchEventBus,
       batchSize: 5,
       waitMs: 800,
@@ -347,5 +348,84 @@ describe('Phase 9.2 Hybrid AI Provider Adapter & Ollama Service (MOCKED — zero
     const seq6 = await Ball.findOne({ matchId: 'demo', seq: 6 }).lean();
     expect(seq6.commentary.status).toBe('failed');
     expect(seq6.commentary.text).toBeNull();
+  });
+
+  it('uses constrained mode by default for Ollama: rejects digits/event words/tone contradictions and renders verified DB facts', async () => {
+    let callCount = 0;
+    const mockFetch = async (_url, init) => {
+      callCount += 1;
+      const body = JSON.parse(init.body);
+      const userContent = body.messages.find((m) => m.role === 'user')?.content || '';
+      const payload = JSON.parse(userContent.split('\n').slice(1).join('\n'));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          message: {
+            content: JSON.stringify({
+              items: payload.map((item) => {
+                if (callCount === 1 && item.seq === 1) {
+                  // Contains digit + event word -> must be rejected!
+                  return { seq: item.seq, lead: 'Big 6 boundary hit' };
+                }
+                if (callCount === 1 && item.seq === 2) {
+                  // Tone contradicts dot ball -> must be rejected!
+                  return { seq: item.seq, lead: 'Massive crushing blow' };
+                }
+                return { seq: item.seq, lead: 'Steady pressure builds here' };
+              }),
+            }),
+          },
+          prompt_eval_count: 110,
+          eval_count: 45,
+          eval_duration: 1_000_000_000,
+        }),
+      };
+    };
+
+    const ollama = createOllamaService({
+      baseUrl: 'http://127.0.0.1:11434',
+      model: 'qwen2.5:0.5b',
+      maxRetries: 0,
+      fetchImpl: mockFetch,
+    });
+
+    const worker = new CommentaryWorker({
+      matchId: 'demo',
+      aiService: ollama, // mode defaults to 'auto' -> 'constrained'
+      eventBus: matchEventBus,
+      batchSize: 5,
+      waitMs: 800,
+      baseRetryMs: 120,
+    });
+
+    expect(worker.mode).toBe('constrained');
+    worker.start();
+    try {
+      await simulateNextDelivery('demo', { outcome: 'four' });
+      await simulateNextDelivery('demo', { outcome: 'dot' });
+      await simulateNextDelivery('demo', { outcome: 'wide' });
+      await simulateNextDelivery('demo', { outcome: 'single' });
+      await simulateNextDelivery('demo', { outcome: 'wicket', dismissalType: 'bowled' });
+
+      await delay(1400);
+
+      expect(callCount).toBe(2);
+      const balls = await Ball.find({ matchId: 'demo' }).sort({ seq: 1 }).lean();
+      expect(balls).toHaveLength(5);
+      for (const b of balls) {
+        expect(b.commentary.status).toBe('completed');
+        expect(b.commentary.source).toBe('ai_constrained');
+        expect(b.commentary.model).toBe('ollama:qwen2.5:0.5b#constrained');
+      }
+      expect(balls[0].commentary.text).toContain('hits 4 runs');
+      expect(balls[0].commentary.text).toContain('(4/0, 0.1)');
+      expect(balls[1].commentary.text).toContain('plays a dot ball');
+      expect(balls[2].commentary.text).toContain('wide by');
+      expect(balls[3].commentary.text).toContain('takes 1 run');
+      expect(balls[4].commentary.text).toContain('WICKET (bowled)');
+    } finally {
+      await worker.stop();
+    }
   });
 });
