@@ -41,28 +41,32 @@ flowchart LR
     WS --- Express
 ```
 
-## Production Flow (Single Service)
+## Production Flow (Azure Student VM — Live Deployment)
+
+Deployed at **https://krikbuzz-live.austriaeast.cloudapp.azure.com** (`Standard_B2als_v2`, Ubuntu `24.04.5 LTS`, Austria East, **INR 0 out-of-pocket**):
 
 ```mermaid
 flowchart LR
     Fan["Fan Browser (Mobile / Desktop)"]
-    Server["Single Node.js Process (Express + ws on $PORT)"]
+    Caddy["Caddy Reverse Proxy (:80/:443, Let's Encrypt TLS)"]
+    Server["krikbuzz-live.service (Node 22, 127.0.0.1:5000)"]
     Static["client/dist Static Bundle"]
     API["/api/* REST Controllers"]
-    Hub["/ws Hub (Phase 3)"]
-    Sim["Ball Simulator (id: demo, Phase 3)"]
-    DB["MongoDB Atlas (Phase 2+)"]
-    LLM["Gemini API (Phase 5+)"]
+    Hub["/ws Hub (native ws)"]
+    Sim["Ball Simulator (id: demo, 2800ms)"]
+    DB["MongoDB 8.0.40 Replica Set rs0 (127.0.0.1:27017, auth+keyFile)"]
+    LLM["Gemini API (gemini-3.5-flash-lite, 500 RPD Free Tier)"]
 
-    Fan -->|"HTTPS / WSS (same origin)"| Server
+    Fan -->|"HTTPS / WSS (same origin)"| Caddy
+    Caddy -->|"reverse_proxy + WS upgrade"| Server
     Server --> Static
     Server --> API
     Server --> Hub
-    Sim -->|"persist ball + seq"| DB
-    Sim -->|"broadcast <1s"| Hub
-    Sim -.->|"async non-blocking commentary"| LLM
-    API --> DB
-    API -.->|"moderation / Q&A"| LLM
+    Server --- Sim
+    API --- DB
+    Sim --- DB
+    API -->|"moderation / ask"| LLM
+    Sim -.->|"batched async commentary"| LLM
 ```
 
 ## Modular Backend Architecture (`server/src/`)

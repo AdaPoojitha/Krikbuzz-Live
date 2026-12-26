@@ -2,9 +2,11 @@
 
 Real-time cricket match centre built for AccioJob Round 2.
 
-> **Current Status:** **Phase 9 Final QA Complete — Production-Ready (M1–M7 Verified!)**  
-> All **11/11 exact AccioJob contracts**, **55/55 automated tests**, **GitHub Actions Node 22 LTS CI** (green across 5 consecutive commits), **isolated headless Chrome QA (`320–1440px`, 0 overflow, 0 errors)**, **3-min sustained Gemini commentary test (`62/64`)**, **50-client real-AI WS load test (`1000/1000`, max `6ms`)**, **0 npm vulnerabilities**, and **0 Git history secret hits** pass.  
-> See [docs/FINAL_QA_REPORT.md](./docs/FINAL_QA_REPORT.md), [docs/REQUIREMENT_TRACEABILITY.md](./docs/REQUIREMENT_TRACEABILITY.md), and [docs/PRODUCTION_READINESS.md](./docs/PRODUCTION_READINESS.md).
+> **Live Production URL:** **https://krikbuzz-live.austriaeast.cloudapp.azure.com** (`wss://krikbuzz-live.austriaeast.cloudapp.azure.com/ws`)  
+> **Current Status:** **Phase 10 Deployed & Verified on Azure for Students (INR 0 out-of-pocket)**  
+> Deployed with **Caddy HTTPS/Let's Encrypt**, **Node.js v22.24.0 (`systemd`)**, and **MongoDB `8.0.40` authenticated replica set (`rs0`)**. All **62/62 automated tests**, **50-client public WSS load + reconnect (`600/600`)**, **50-client live spread (`15/18/26ms`)**, **restart persistence (`seq 414 → 414 → 430+`)**, **live browser checks (`1440×900` & `390×844`, 0 overflow, 0 errors)**, and **internal port isolation** pass.  
+> See [docs/PHASE_10_REPORT.md](./docs/PHASE_10_REPORT.md), [docs/FINAL_QA_REPORT.md](./docs/FINAL_QA_REPORT.md), and [docs/REQUIREMENT_TRACEABILITY.md](./docs/REQUIREMENT_TRACEABILITY.md).  
+> *Known Free-Tier Limitation:* Gemini Free Tier (`gemini-3.5-flash-lite`) is capped at **`500` requests/day**. While exhausted, commentary stays honestly `pending`/retryable (never faked), chat moderation fails closed (`503`, local prefilter still `422`), and Ask the Match uses grounded `verified_data_fallback`.
 
 ## Tech Stack
 
