@@ -127,6 +127,13 @@ flowchart LR
 - **Future scaling (G1):** Redis pub/sub can later sit behind `matchEventBus` to fan out across multiple always-on instances without changing the frontend or WS contract.
 - **Hosting requirement:** Single always-on Node.js instance supporting HTTPS/WSS upgrades and continuous simulator execution (not serverless functions).
 
+## Prediction Locking & Idempotent Settlement (Phase 5 / M4)
+
+- **Shared mutex:** `POST /api/matches/:id/predictions` and `simulateNextDelivery()` both acquire `withMatchLock(matchId)`. A prediction for over `K` can never race past the first delivery (including a wide or no-ball) of over `K`.
+- **Cycle isolation:** Unique index `{ userId, matchId, cycleId, innings, over }` separates predictions across looping `demo` match cycles while the leaderboard aggregates cumulatively across settled predictions for the public `matchId`.
+- **Non-blocking & crash-recoverable:** `over_completed` triggers async `setImmediate` settlement computed strictly from persisted `Ball` records (including extras). Conditional `{ _id, status: 'pending' }` updates prevent double-scoring, and `recoverPendingPredictions()` runs automatically on server startup.
+- **Non-ball WS updates:** `leaderboard` and state-change `prediction_window` events fan out to live clients without consuming ball `seq` numbers or interfering with ball replay.
+
 ## Authentication & Authorization Architecture (Phase 2 / M1)
 
 ```mermaid

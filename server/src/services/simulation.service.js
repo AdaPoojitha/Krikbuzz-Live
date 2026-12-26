@@ -6,6 +6,7 @@ import {
   createInitialDemoMatch,
   applyDelivery,
 } from '../utils/scoringEngine.js';
+import { computePredictionWindow } from '../utils/predictionScoring.js';
 import { matchEventBus } from '../events/matchEvents.js';
 import { AppError } from '../utils/errors.js';
 
@@ -62,6 +63,8 @@ export async function simulateNextDelivery(
     let committedBall = null;
     let committedMatch = null;
     let committedLifecycleEvents = [];
+    let prevWindow = null;
+    let nextWindow = null;
 
     try {
       await session.withTransaction(async () => {
@@ -103,6 +106,7 @@ export async function simulateNextDelivery(
           lastSeq: matchDoc.lastSeq,
         };
 
+        prevWindow = computePredictionWindow(plainState);
         const { nextState, ball, lifecycleEvents } = applyDelivery(plainState, {
           outcome,
           dismissalType,
@@ -141,6 +145,7 @@ export async function simulateNextDelivery(
         committedBall = serializeBall(createdBall);
         committedMatch = serializeMatch(matchDoc);
         committedLifecycleEvents = lifecycleEvents;
+        nextWindow = computePredictionWindow(nextState);
       });
     } finally {
       await session.endSession();
@@ -152,6 +157,20 @@ export async function simulateNextDelivery(
       match: committedMatch,
       lifecycleEvents: committedLifecycleEvents,
     });
+    const windowChanged =
+      !prevWindow ||
+      !nextWindow ||
+      prevWindow.open !== nextWindow.open ||
+      prevWindow.cycleId !== nextWindow.cycleId ||
+      prevWindow.innings !== nextWindow.innings ||
+      prevWindow.eligibleOver !== nextWindow.eligibleOver ||
+      prevWindow.overStarted !== nextWindow.overStarted;
+    if (windowChanged && nextWindow) {
+      eventBus.publishPredictionWindow({
+        matchId: committedMatch.matchId,
+        window: nextWindow,
+      });
+    }
 
     return {
       ball: committedBall,

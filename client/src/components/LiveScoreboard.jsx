@@ -1,5 +1,3 @@
-import { useMatchSocket } from '../hooks/useMatchSocket.js';
-
 function formatBallBadge(ball) {
   if (ball.wicket?.isWicket) return 'W';
   if (ball.extraType === 'wide') return 'WD';
@@ -52,8 +50,7 @@ const CONNECTION_BADGE = {
   disconnected: { label: 'Disconnected', cls: 'border-rose-500/40 bg-rose-500/10 text-rose-300' },
 };
 
-export default function LiveScoreboard() {
-  const { match, recentBalls, connectionState, error, loading } = useMatchSocket('demo');
+export default function LiveScoreboard({ match, recentBalls, connectionState, error, loading }) {
   const badge = CONNECTION_BADGE[connectionState] || CONNECTION_BADGE.disconnected;
 
   if (loading && !match) {

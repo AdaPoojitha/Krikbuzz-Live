@@ -34,15 +34,19 @@ function buildWsUrl(matchId, since) {
 
 /**
  * Reusable live match hook using:
- * 1. One initial REST snapshot (no full archive download on normal page load).
- * 2. Native WebSocket `/ws?matchId=<id>&since=<seq>` for live balls & catch-up replay.
- * 3. Exponential backoff + jitter reconnect from the last applied `seq`.
- * 4. Strict single-socket guard, StrictMode cleanup safety, dedup, and gap detection.
+ * 1. Initial REST snapshots (match, recent 24 balls, prediction window, leaderboard).
+ * 2. Native WebSocket `/ws?matchId=<id>&since=<seq>` for live balls, replay,
+ *    prediction window transitions, and live leaderboard updates.
+ * 3. Exponential backoff + jitter reconnect from last applied `seq` + leaderboard refresh.
  */
 export function useMatchSocket(matchId = 'demo') {
   const [match, setMatch] = useState(null);
   const [recentBalls, setRecentBalls] = useState([]);
-  const [connectionState, setConnectionState] = useState('connecting'); // connecting | live | reconnecting | disconnected
+  const [predictionWindow, setPredictionWindow] = useState(null);
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(true);
+  const [leaderboardError, setLeaderboardError] = useState('');
+  const [connectionState, setConnectionState] = useState('connecting');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -80,18 +84,49 @@ export function useMatchSocket(matchId = 'demo') {
       }
     }
 
+    async function refreshLeaderboard() {
+      try {
+        const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`, {
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!unmountedRef.current && Array.isArray(data.leaderboard)) {
+          setLeaderboard(data.leaderboard);
+          setLeaderboardError('');
+          setLeaderboardLoading(false);
+        }
+      } catch (err) {
+        if (!unmountedRef.current) {
+          setLeaderboardError(err instanceof Error ? err.message : 'Unable to load leaderboard');
+          setLeaderboardLoading(false);
+        }
+      }
+    }
+
+    async function refreshWindow() {
+      try {
+        const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/predictions/window`, {
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!unmountedRef.current && data?.window) {
+          setPredictionWindow(data.window);
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
     function applyBallMessage(ball) {
       if (ball?.type !== 'ball' || ball.matchId !== matchId || !Number.isInteger(ball.seq)) {
         return;
       }
 
       const currentSeq = lastSeqRef.current;
-      // Ignore duplicate / already-applied sequence numbers.
-      if (ball.seq <= currentSeq) {
-        return;
-      }
+      if (ball.seq <= currentSeq) return;
 
-      // Gap detected! Reconnect from last successfully applied seq so replay fills the gap.
       if (currentSeq > 0 && ball.seq > currentSeq + 1) {
         setConnectionState('reconnecting');
         closeActiveSocket();
@@ -110,20 +145,19 @@ export function useMatchSocket(matchId = 'demo') {
       setMatch((prev) => {
         if (!prev) return prev;
         const cycleChanged = prev.cycleId !== ball.cycleId;
-        const nextScore = {
-          runs: ball.scoreAfter.runs,
-          wickets: ball.scoreAfter.wickets,
-          legalBalls: ball.scoreAfter.legalBalls,
-          overs: ball.scoreAfter.overs,
-          runRate: ball.scoreAfter.runRate,
-        };
         return {
           ...prev,
           cycleId: ball.cycleId,
           cycleNumber: ball.cycleNumber,
           innings: ball.innings,
           target: ball.scoreAfter.target ?? (cycleChanged ? null : prev.target),
-          score: nextScore,
+          score: {
+            runs: ball.scoreAfter.runs,
+            wickets: ball.scoreAfter.wickets,
+            legalBalls: ball.scoreAfter.legalBalls,
+            overs: ball.scoreAfter.overs,
+            runRate: ball.scoreAfter.runRate,
+          },
           lastSeq: ball.seq,
         };
       });
@@ -139,7 +173,7 @@ export function useMatchSocket(matchId = 'demo') {
           setMatch(found);
         }
       } catch {
-        // Non-fatal; WS keeps live updates flowing.
+        // Non-fatal
       }
     }
 
@@ -149,7 +183,6 @@ export function useMatchSocket(matchId = 'demo') {
       retryAttemptRef.current = attempt + 1;
       const exp = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, attempt));
       const jitter = Math.floor(Math.random() * 250);
-      const delayMs = exp + jitter;
 
       setConnectionState('reconnecting');
       reconnectTimerRef.current = setTimeout(() => {
@@ -157,15 +190,14 @@ export function useMatchSocket(matchId = 'demo') {
         if (!unmountedRef.current) {
           openSocket(lastSeqRef.current);
         }
-      }, delayMs);
+      }, exp + jitter);
     }
 
     function openSocket(sinceSeq) {
       if (unmountedRef.current) return;
       closeActiveSocket();
 
-      const wsUrl = buildWsUrl(matchId, sinceSeq);
-      const ws = new WebSocket(wsUrl);
+      const ws = new WebSocket(buildWsUrl(matchId, sinceSeq));
       socketRef.current = ws;
 
       ws.onopen = () => {
@@ -173,19 +205,32 @@ export function useMatchSocket(matchId = 'demo') {
           ws.close();
           return;
         }
+        const isReconnect = retryAttemptRef.current > 0;
         retryAttemptRef.current = 0;
         setConnectionState('live');
         setError('');
+        // Refresh non-ball state on reconnect so missed leaderboard/window updates are restored.
+        if (isReconnect) {
+          refreshLeaderboard();
+          refreshWindow();
+        }
       };
 
       ws.onmessage = (event) => {
         if (unmountedRef.current || socketRef.current !== ws) return;
         try {
           const payload = JSON.parse(event.data);
-          applyBallMessage(payload);
-          // Refresh full batter/bowler snapshot cleanly when over/innings transitions happen.
-          if (payload?.scoreAfter?.legalBalls % 6 === 0 && payload?.legal) {
-            refreshMatchSnapshot();
+          if (payload?.type === 'ball') {
+            applyBallMessage(payload);
+            if (payload?.scoreAfter?.legalBalls % 6 === 0 && payload?.legal) {
+              refreshMatchSnapshot();
+            }
+          } else if (payload?.type === 'leaderboard' && payload.matchId === matchId) {
+            setLeaderboard(Array.isArray(payload.leaderboard) ? payload.leaderboard : []);
+            setLeaderboardError('');
+            setLeaderboardLoading(false);
+          } else if (payload?.type === 'prediction_window' && payload.matchId === matchId) {
+            setPredictionWindow(payload.window);
           }
         } catch {
           // Ignore malformed frame safely.
@@ -229,24 +274,27 @@ export function useMatchSocket(matchId = 'demo') {
         if (unmountedRef.current) return;
         setMatch(snapshot);
 
-        // Fetch only the compact recent window (NOT full historical archive).
         const recentSince = Math.max(0, snapshot.lastSeq - RECENT_BALLS_LIMIT);
-        const ballsRes = await fetch(
-          `/api/matches/${encodeURIComponent(matchId)}/balls?since=${recentSince}`,
-          { headers: { Accept: 'application/json' } }
-        );
+        const [ballsRes] = await Promise.all([
+          fetch(`/api/matches/${encodeURIComponent(matchId)}/balls?since=${recentSince}`, {
+            headers: { Accept: 'application/json' },
+          }),
+          refreshLeaderboard(),
+          refreshWindow(),
+        ]);
+
         if (ballsRes.ok) {
           const ballsData = await ballsRes.json();
           const initialBalls = Array.isArray(ballsData.balls) ? ballsData.balls : [];
           if (!unmountedRef.current) {
-            setRecentBalls([...initialBalls].sort((a, b) => b.seq - a.seq).slice(0, RECENT_BALLS_LIMIT));
+            setRecentBalls(
+              [...initialBalls].sort((a, b) => b.seq - a.seq).slice(0, RECENT_BALLS_LIMIT)
+            );
           }
         }
 
         if (unmountedRef.current) return;
         const savedSeq = readSavedSeq(matchId);
-        // Catch up from saved cursor if recent, otherwise start cleanly from the snapshot's lastSeq
-        // to avoid pulling an entire historical archive on a fresh page load.
         const startSince =
           savedSeq > 0 && savedSeq <= snapshot.lastSeq && snapshot.lastSeq - savedSeq <= 500
             ? savedSeq
@@ -274,5 +322,15 @@ export function useMatchSocket(matchId = 'demo') {
     };
   }, [matchId]);
 
-  return { match, recentBalls, connectionState, error, loading };
+  return {
+    match,
+    recentBalls,
+    predictionWindow,
+    leaderboard,
+    leaderboardLoading,
+    leaderboardError,
+    connectionState,
+    error,
+    loading,
+  };
 }

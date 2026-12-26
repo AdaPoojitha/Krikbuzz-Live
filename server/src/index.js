@@ -3,6 +3,10 @@ import { loadEnv, assertServerRuntimeConfig } from './config/env.js';
 import { connectDatabase, disconnectDatabase } from './config/db.js';
 import { createApp } from './app.js';
 import { ensureDemoMatch } from './services/simulation.service.js';
+import {
+  attachPredictionLifecycleListeners,
+  recoverPendingPredictions,
+} from './services/prediction.service.js';
 import { MatchSimulator } from './simulator/matchSimulator.js';
 import { createWsHub } from './websocket/wsHub.js';
 import { matchEventBus } from './events/matchEvents.js';
@@ -22,6 +26,15 @@ async function startServer() {
 
   const app = createApp({ env });
   const server = http.createServer(app);
+
+  // Attach non-blocking prediction settlement & void listeners, then recover any unsettled overs.
+  const detachPredictionListeners = attachPredictionLifecycleListeners(matchEventBus);
+  const recovery = await recoverPendingPredictions(DEMO_MATCH_ID, { eventBus: matchEventBus });
+  if (recovery.settledTotal > 0 || recovery.voidedTotal > 0) {
+    console.log(
+      `[predictions] Startup recovery settled=${recovery.settledTotal}, voided=${recovery.voidedTotal}`
+    );
+  }
 
   // Native WebSocket hub attached to the exact same HTTP server and port at /ws.
   const wsHub = createWsHub({ server, eventBus: matchEventBus, path: '/ws' });
@@ -58,6 +71,7 @@ async function startServer() {
     }
 
     try {
+      detachPredictionListeners();
       await wsHub.close();
     } catch (wsErr) {
       console.error('[krikbuzz-server] Error closing WebSocket hub:', wsErr?.message || wsErr);

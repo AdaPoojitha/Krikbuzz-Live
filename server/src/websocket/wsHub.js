@@ -254,6 +254,27 @@ export function createWsHub({
     }
   }
 
+  function onNonBallBroadcast(event) {
+    const set = rooms.get(event.matchId);
+    if (!set || set.size === 0) return;
+
+    const payload = JSON.stringify(event);
+    for (const client of [...set]) {
+      if (client.closed || client.mode !== 'live' || client.ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      if (client.ws.bufferedAmount > maxBufferedAmount) {
+        disconnectOverloaded(client, 1013, 'Backpressure limit exceeded; reconnect with last seq');
+        continue;
+      }
+      try {
+        client.ws.send(payload);
+      } catch {
+        removeClient(client);
+      }
+    }
+  }
+
   function handleUpgrade(req, socket, head) {
     if (closed) {
       return rejectUpgrade(socket, 503, 'Service Unavailable');
@@ -331,6 +352,8 @@ export function createWsHub({
 
   server.on('upgrade', handleUpgrade);
   eventBus.on('ball', onBallEvent);
+  eventBus.on('leaderboard', onNonBallBroadcast);
+  eventBus.on('prediction_window', onNonBallBroadcast);
 
   const heartbeatTimer = setInterval(() => {
     for (const set of rooms.values()) {
@@ -376,6 +399,8 @@ export function createWsHub({
     closed = true;
     clearInterval(heartbeatTimer);
     eventBus.off('ball', onBallEvent);
+    eventBus.off('leaderboard', onNonBallBroadcast);
+    eventBus.off('prediction_window', onNonBallBroadcast);
     server.off('upgrade', handleUpgrade);
 
     for (const set of rooms.values()) {

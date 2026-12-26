@@ -2,8 +2,8 @@
 
 Real-time cricket match centre built for AccioJob Round 2.
 
-> **Current Status:** **Phase 4 Complete (M1 + M2 + M3 verified)** — Auth & roles (M1), persistent MongoDB `Match` & `Ball` models, pure T20 scoring engine, transactional `demo` ball simulator (`2800ms` default, staying safely under `3000ms`), native `ws` WebSocket hub (`/ws?matchId=<id>&since=<seq>`) with race-free replay & backpressure protection, WebSocket-powered React scoreboard, 37/37 automated tests, 50-client load test (`1000/1000` delivered, max `5ms`), and live Atlas transaction + WS smoke test.  
-> Predictions (Phase 5) and chat/AI (Phase 6) are **not implemented yet**.
+> **Current Status:** **Phase 5 Complete (M1 + M2 + M3 + M4 verified)** — Auth & roles (M1), persistent `Match`/`Ball` models + T20 scoring engine + `2800ms` simulator (M2), native `ws` hub with race-free replay (M3), and locked over predictions with idempotent settlement & live WebSocket leaderboard (M4). 45/45 automated tests, live 2-fan over test, and 50-client WS regression (`1000/1000`, max `6ms`) pass.  
+> Fan chat & AI moderation (M5) and AI commentary / Ask the Match (M6) begin in **Phase 6**.
 
 ## Tech Stack
 
@@ -20,7 +20,7 @@ Real-time cricket match centre built for AccioJob Round 2.
 | Load Testing | `scripts/ws-load-test.mjs` (`npm run test:ws-load`) |
 | CI | GitHub Actions on Node.js 22 LTS |
 
-## Implemented Contracts (Phases 1–4)
+## Implemented Contracts (Phases 1–5)
 
 | Method / Proto | Path | Auth | Response |
 | --- | --- | --- | --- |
@@ -31,7 +31,11 @@ Real-time cricket match centre built for AccioJob Round 2.
 | `GET` | `/api/matches` | Public | `200` `{ matches: [...] }` (includes `demo`) |
 | `GET` | `/api/matches/:id/balls?since=<seq>` | Public | `200` `{ balls: [...] }` (ordered; missing `since` defaults to `0`; cursor-streamed) |
 | `POST` | `/api/matches/:id/simulate` | Bearer (**admin**) | `201` `{ ball, match }` (`401`/`403`/`404`) |
-| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | JSON `{ "type": "ball", "matchId": "demo", "seq": 101, ... }`; omitting `since` starts from current committed `lastSeq` (`since=0` replays all) |
+| `POST` | `/api/matches/:id/predictions` | Bearer | `201` `{ prediction, window }` (`bucket`: `"0-5"`, `"6-10"`, `"11+"`; `409` duplicate or `OVER_LOCKED`) |
+| `GET` | `/api/matches/:id/leaderboard` | Public | `200` `{ matchId, leaderboard: [...] }` (cumulative per match, no emails/hashes) |
+| `GET` | `/api/matches/:id/predictions/window` | Public | `200` `{ matchId, window }` (helper for live UI open/locked state) |
+| `GET` | `/api/matches/:id/predictions/me` | Bearer | `200` `{ window, predictions }` (helper for session restore) |
+| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | `type: "ball"` (strictly monotonic `seq`), plus non-ball `type: "leaderboard"` and `type: "prediction_window"` |
 
 ## Scripts
 

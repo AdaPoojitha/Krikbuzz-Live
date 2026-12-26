@@ -37,7 +37,10 @@ function openWs(url) {
     const ws = new WebSocket(url);
     const messages = [];
     ws.on('message', (data) => {
-      messages.push(JSON.parse(data.toString()));
+      const msg = JSON.parse(data.toString());
+      if (msg.type === 'ball') {
+        messages.push(msg);
+      }
     });
     ws.once('open', () => resolve({ ws, messages }));
     ws.once('error', (err) => reject(err));
