@@ -1,0 +1,1 @@
+# Phase 3+: native WebSocket (`ws`) hub on /ws?matchId=<id>&since=<seq>.
