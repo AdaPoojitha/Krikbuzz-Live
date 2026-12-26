@@ -2,8 +2,8 @@
 
 Real-time cricket match centre built for AccioJob Round 2.
 
-> **Current Status:** **Phase 5 Complete (M1 + M2 + M3 + M4 verified)** — Auth & roles (M1), persistent `Match`/`Ball` models + T20 scoring engine + `2800ms` simulator (M2), native `ws` hub with race-free replay (M3), and locked over predictions with idempotent settlement & live WebSocket leaderboard (M4). 45/45 automated tests, live 2-fan over test, and 50-client WS regression (`1000/1000`, max `6ms`) pass.  
-> Fan chat & AI moderation (M5) and AI commentary / Ask the Match (M6) begin in **Phase 6**.
+> **Current Status:** **Phase 6 Complete (M1–M5 verified)** — Auth & roles (M1), persistent `Match`/`Ball` models + T20 scoring engine + `2800ms` simulator (M2), native `ws` hub with race-free replay (M3), locked over predictions + live WS leaderboard (M4), and AI-moderated realtime fan chat with rolling `5/10s` rate limiting (M5). 50/50 automated tests, live `gemini-3.5-flash-lite` smoke test, and 50-client WS regression (`1000/1000`, max `7ms`) pass.  
+> AI commentary & Ask the Match (M6) begin in **Phase 7**.
 
 ## Tech Stack
 
@@ -20,7 +20,7 @@ Real-time cricket match centre built for AccioJob Round 2.
 | Load Testing | `scripts/ws-load-test.mjs` (`npm run test:ws-load`) |
 | CI | GitHub Actions on Node.js 22 LTS |
 
-## Implemented Contracts (Phases 1–5)
+## Implemented Contracts (Phases 1–6)
 
 | Method / Proto | Path | Auth | Response |
 | --- | --- | --- | --- |
@@ -33,9 +33,11 @@ Real-time cricket match centre built for AccioJob Round 2.
 | `POST` | `/api/matches/:id/simulate` | Bearer (**admin**) | `201` `{ ball, match }` (`401`/`403`/`404`) |
 | `POST` | `/api/matches/:id/predictions` | Bearer | `201` `{ prediction, window }` (`bucket`: `"0-5"`, `"6-10"`, `"11+"`; `409` duplicate or `OVER_LOCKED`) |
 | `GET` | `/api/matches/:id/leaderboard` | Public | `200` `{ matchId, leaderboard: [...] }` (cumulative per match, no emails/hashes) |
+| `POST` | `/api/matches/:id/chat` | Bearer | `201` `{ message }` (`422` blocked, `429` >5/10s with `Retry-After`, `503` fail-closed AI outage) |
+| `GET` | `/api/matches/:id/chat` | Public | `200` `{ matchId, messages: [...], nextCursor }` (default 50, max 100, approved only) |
 | `GET` | `/api/matches/:id/predictions/window` | Public | `200` `{ matchId, window }` (helper for live UI open/locked state) |
 | `GET` | `/api/matches/:id/predictions/me` | Bearer | `200` `{ window, predictions }` (helper for session restore) |
-| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | `type: "ball"` (strictly monotonic `seq`), plus non-ball `type: "leaderboard"` and `type: "prediction_window"` |
+| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | `type: "ball"` (strictly monotonic `seq`), plus non-ball `leaderboard`, `prediction_window`, `chat` |
 
 ## Scripts
 

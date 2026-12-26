@@ -134,6 +134,14 @@ flowchart LR
 - **Non-blocking & crash-recoverable:** `over_completed` triggers async `setImmediate` settlement computed strictly from persisted `Ball` records (including extras). Conditional `{ _id, status: 'pending' }` updates prevent double-scoring, and `recoverPendingPredictions()` runs automatically on server startup.
 - **Non-ball WS updates:** `leaderboard` and state-change `prediction_window` events fan out to live clients without consuming ball `seq` numbers or interfering with ball replay.
 
+## Realtime Fan Chat & AI Moderation (Phase 6 / M5)
+
+- **Rolling rate limit (`chatRateLimit.js`):** Synchronous per-user `5` moderation attempts per rolling `10,000ms` window (counts both allowed and `422`-blocked attempts to protect Gemini quota; sets `Retry-After` on `429`; periodically prunes expired entries).
+- **Two-stage fail-closed moderation:**
+  1. Lightweight local safeguard (`source: 'prefilter'`) catching severe unambiguous English, Romanized Hindi, and Romanized Telugu abuse — never represented as AI.
+  2. Official `@google/genai` SDK (`gemini-3.5-flash-lite`) classifying untrusted text wrapped in escaped `<untrusted_fan_message>` delimiters into strict Zod-validated `{ allowed, reason }`. Fails closed with `HTTP 503` on timeout, invalid output, or outage.
+- **Persistence & broadcast order:** Blocked messages are **never persisted or broadcast**. Approved messages persist to `chatmessages` and fan out on `/ws` as `{ type: "chat", matchId, message }` without consuming ball `seq` numbers.
+
 ## Authentication & Authorization Architecture (Phase 2 / M1)
 
 ```mermaid

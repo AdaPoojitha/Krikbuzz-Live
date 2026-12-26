@@ -354,6 +354,7 @@ export function createWsHub({
   eventBus.on('ball', onBallEvent);
   eventBus.on('leaderboard', onNonBallBroadcast);
   eventBus.on('prediction_window', onNonBallBroadcast);
+  eventBus.on('chat', onNonBallBroadcast);
 
   const heartbeatTimer = setInterval(() => {
     for (const set of rooms.values()) {
@@ -401,6 +402,7 @@ export function createWsHub({
     eventBus.off('ball', onBallEvent);
     eventBus.off('leaderboard', onNonBallBroadcast);
     eventBus.off('prediction_window', onNonBallBroadcast);
+    eventBus.off('chat', onNonBallBroadcast);
     server.off('upgrade', handleUpgrade);
 
     for (const set of rooms.values()) {

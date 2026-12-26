@@ -16,7 +16,12 @@ const DEFAULT_CLIENT_DIST = path.resolve(__dirname, '../..', 'client', 'dist');
  * Creates the Express application without binding a network port.
  * Separating app creation from server startup allows Supertest to test routes cleanly.
  */
-export function createApp({ env, clientDistPath = DEFAULT_CLIENT_DIST } = {}) {
+export function createApp({
+  env,
+  clientDistPath = DEFAULT_CLIENT_DIST,
+  moderationService,
+  chatRateLimiter,
+} = {}) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -45,7 +50,7 @@ export function createApp({ env, clientDistPath = DEFAULT_CLIENT_DIST } = {}) {
   app.use(express.json({ limit: '100kb' }));
 
   // Mount REST API routes under /api
-  app.use('/api', createApiRouter({ env }));
+  app.use('/api', createApiRouter({ env, moderationService, chatRateLimiter }));
 
   // Unknown API routes return JSON 404 rather than HTML.
   app.use('/api', notFoundHandler);

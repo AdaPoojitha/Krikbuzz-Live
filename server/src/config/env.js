@@ -46,7 +46,12 @@ const envSchema = z.object({
     }, z.boolean())
     .default(true),
   GEMINI_API_KEY: optionalString,
-  GEMINI_MODEL: z.string().trim().min(1).default('gemini-2.5-flash'),
+  GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
+  GEMINI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+  GEMINI_MAX_RETRIES: z.coerce.number().int().min(0).max(3).default(1),
+  CHAT_MAX_LENGTH: z.coerce.number().int().min(50).max(1000).default(300),
+  CHAT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(60).default(5),
+  CHAT_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
   CLIENT_ORIGIN: z.string().trim().min(1).default('http://localhost:5173'),
   ADMIN_SEED_EMAIL: optionalEmail,
   ADMIN_SEED_PASSWORD: optionalString,

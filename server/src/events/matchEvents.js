@@ -50,6 +50,14 @@ class MatchEventBus extends EventEmitter {
       window,
     });
   }
+
+  publishChatMessage({ matchId, message }) {
+    this.emit('chat', {
+      type: 'chat',
+      matchId,
+      message,
+    });
+  }
 }
 
 export const matchEventBus = new MatchEventBus();

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 const RECENT_BALLS_LIMIT = 24;
+const CHAT_HISTORY_LIMIT = 50;
 const BASE_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 15000;
 
@@ -33,11 +34,8 @@ function buildWsUrl(matchId, since) {
 }
 
 /**
- * Reusable live match hook using:
- * 1. Initial REST snapshots (match, recent 24 balls, prediction window, leaderboard).
- * 2. Native WebSocket `/ws?matchId=<id>&since=<seq>` for live balls, replay,
- *    prediction window transitions, and live leaderboard updates.
- * 3. Exponential backoff + jitter reconnect from last applied `seq` + leaderboard refresh.
+ * Shared single-socket hook for match score, ball feed, prediction windows,
+ * live leaderboard, and realtime fan chat.
  */
 export function useMatchSocket(matchId = 'demo') {
   const [match, setMatch] = useState(null);
@@ -46,6 +44,9 @@ export function useMatchSocket(matchId = 'demo') {
   const [leaderboard, setLeaderboard] = useState([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(true);
   const [leaderboardError, setLeaderboardError] = useState('');
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatLoading, setChatLoading] = useState(true);
+  const [chatError, setChatError] = useState('');
   const [connectionState, setConnectionState] = useState('connecting');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -80,6 +81,36 @@ export function useMatchSocket(matchId = 'demo') {
           }
         } catch {
           // ignore
+        }
+      }
+    }
+
+    function mergeChatMessage(msg) {
+      if (!msg?.id) return;
+      setChatMessages((prev) => {
+        if (prev.some((item) => item.id === msg.id)) return prev;
+        const next = [...prev, msg];
+        return next.length > 100 ? next.slice(next.length - 100) : next;
+      });
+    }
+
+    async function refreshChatHistory() {
+      try {
+        const res = await fetch(
+          `/api/matches/${encodeURIComponent(matchId)}/chat?limit=${CHAT_HISTORY_LIMIT}`,
+          { headers: { Accept: 'application/json' } }
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!unmountedRef.current && Array.isArray(data.messages)) {
+          setChatMessages(data.messages);
+          setChatError('');
+          setChatLoading(false);
+        }
+      } catch (err) {
+        if (!unmountedRef.current) {
+          setChatError(err instanceof Error ? err.message : 'Unable to load chat history');
+          setChatLoading(false);
         }
       }
     }
@@ -209,10 +240,11 @@ export function useMatchSocket(matchId = 'demo') {
         retryAttemptRef.current = 0;
         setConnectionState('live');
         setError('');
-        // Refresh non-ball state on reconnect so missed leaderboard/window updates are restored.
+        // Refresh non-ball state on reconnect so missed leaderboard/window/chat events restore.
         if (isReconnect) {
           refreshLeaderboard();
           refreshWindow();
+          refreshChatHistory();
         }
       };
 
@@ -231,6 +263,8 @@ export function useMatchSocket(matchId = 'demo') {
             setLeaderboardLoading(false);
           } else if (payload?.type === 'prediction_window' && payload.matchId === matchId) {
             setPredictionWindow(payload.window);
+          } else if (payload?.type === 'chat' && payload.matchId === matchId && payload.message) {
+            mergeChatMessage(payload.message);
           }
         } catch {
           // Ignore malformed frame safely.
@@ -281,6 +315,7 @@ export function useMatchSocket(matchId = 'demo') {
           }),
           refreshLeaderboard(),
           refreshWindow(),
+          refreshChatHistory(),
         ]);
 
         if (ballsRes.ok) {
@@ -329,6 +364,9 @@ export function useMatchSocket(matchId = 'demo') {
     leaderboard,
     leaderboardLoading,
     leaderboardError,
+    chatMessages,
+    chatLoading,
+    chatError,
     connectionState,
     error,
     loading,
