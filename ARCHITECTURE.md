@@ -69,15 +69,41 @@ flowchart LR
 
 | Directory | Responsibility |
 | --- | --- |
-| `config/` | Environment loading and Zod schema validation (`env.js`). Database connection added in Phase 2. |
-| `controllers/` | Thin HTTP request/response handlers (`health.controller.js`). |
-| `routes/` | Express routers mounted under `/api`. |
-| `services/` | Core business logic separated from HTTP transport (Phase 2+). |
-| `models/` | Mongoose schemas with indexes for `User`, `Match`, `Ball`, `Prediction`, `ChatMessage` (Phase 2+). |
-| `middleware/` | Cross-cutting middleware: `notFound.js`, `errorHandler.js` (later: JWT auth, role guard, chat rate limit). |
-| `websocket/` | Native `ws` server attached to Node's `http.Server` on `/ws` supporting `?matchId=<id>&since=<seq>` replay before live fan-out (Phase 3). |
-| `simulator/` | Always-live ball generator for match `demo` (≥1 ball every 3s, looping forever) (Phase 3). |
-| `utils/` | Pure reusable helpers (cricket overs/run-rate math, validation helpers, etc.). |
+| `config/` | Environment validation (`env.js`) and pooled Mongoose connection manager (`db.js`). |
+| `controllers/` | Thin HTTP handlers (`health.controller.js`, `auth.controller.js`). |
+| `routes/` | Express routers mounted under `/api` (`health.routes.js`, `auth.routes.js`). |
+| `services/` | Core business logic separated from HTTP transport (`auth.service.js`). |
+| `models/` | Mongoose schemas with indexes (`User.js` in Phase 2; cricket models in Phase 3+). |
+| `middleware/` | `notFound.js`, `errorHandler.js`, `auth.js` (`authenticate` + `requireRole`), `rateLimit.js`. |
+| `scripts/` | Explicit CLI utilities (`seedAdmin.js`, `seedTestFan.js`, `verifyAtlas.js`). |
+| `websocket/` | Native `ws` server attached to Node's `http.Server` on `/ws` (Phase 3). |
+| `simulator/` | Always-live ball generator for match `demo` (Phase 3). |
+| `utils/` | Shared helpers (`errors.js`, `password.js`, `jwt.js`, `authSchemas.js`). |
+
+## Authentication & Authorization Architecture (Phase 2 / M1)
+
+```mermaid
+sequenceDiagram
+    participant Client as React Client
+    participant API as Express Auth API
+    participant DB as MongoDB (User Model)
+
+    Client->>API: POST /api/auth/signup {name, email, password}
+    API->>API: Zod validate & strip unknown fields (e.g. role)
+    API->>API: bcryptjs hash (<=72 UTF-8 byte guard)
+    API->>DB: Insert User (role: "fan", unique normalized email)
+    DB-->>API: Saved user (or 11000 duplicate -> HTTP 409)
+    API-->>Client: 201 {token (HS256, sub=user.id), user}
+
+    Client->>API: Protected Route (Authorization: Bearer token)
+    API->>API: Verify HS256 signature, issuer & expiry
+    API->>DB: User.findById(payload.sub) (passwordHash excluded)
+    DB-->>API: Trusted user + current role
+    API->>API: requireRole(...) -> 403 if insufficient
+```
+
+- **Token storage trade-off:** Because the AccioJob contract returns `{ token, user }` and expects `Authorization: Bearer <token>`, the React client persists only the JWT string in `localStorage` and validates/restores the trusted user profile via `GET /api/auth/me` on mount (clearing invalid/expired tokens automatically). Plaintext passwords are never stored.
+- **No public admin signup:** Admin accounts can only be created via `npm run seed:admin`, which is idempotent, never resets existing passwords, and refuses to silently promote existing fan accounts.
 
 ## Separation of `app.js` and `index.js`
 

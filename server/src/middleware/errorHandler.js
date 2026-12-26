@@ -11,5 +11,10 @@ export function errorHandler(err, _req, res, _next) {
       ? 'Internal server error'
       : err?.message || 'Unexpected error';
 
-  res.status(statusCode).json({ error: message });
+  const body = { error: message };
+  if (Array.isArray(err?.details) && err.details.length > 0 && statusCode < 500) {
+    body.details = err.details;
+  }
+
+  res.status(statusCode).json(body);
 }

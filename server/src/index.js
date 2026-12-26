@@ -1,9 +1,14 @@
 import http from 'node:http';
-import { loadEnv } from './config/env.js';
+import { loadEnv, assertServerRuntimeConfig } from './config/env.js';
+import { connectDatabase, disconnectDatabase } from './config/db.js';
 import { createApp } from './app.js';
 
-function startServer() {
+async function startServer() {
   const env = loadEnv();
+  assertServerRuntimeConfig(env);
+
+  await connectDatabase(env.MONGODB_URI);
+
   const app = createApp({ env });
   const server = http.createServer(app);
 
@@ -18,7 +23,12 @@ function startServer() {
 
   const shutdown = (signal) => {
     console.log(`[krikbuzz-server] Received ${signal}, shutting down gracefully...`);
-    server.close((err) => {
+    server.close(async (err) => {
+      try {
+        await disconnectDatabase();
+      } catch (dbErr) {
+        console.error('[krikbuzz-server] Error disconnecting database:', dbErr?.message || dbErr);
+      }
       if (err) {
         console.error('[krikbuzz-server] Error during shutdown:', err.message);
         process.exit(1);
@@ -31,9 +41,7 @@ function startServer() {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
-try {
-  startServer();
-} catch (err) {
+startServer().catch((err) => {
   console.error(err instanceof Error ? err.message : err);
   process.exit(1);
-}
+});

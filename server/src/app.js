@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
-import apiRouter from './routes/index.js';
+import { createApiRouter } from './routes/index.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
@@ -21,6 +21,12 @@ export function createApp({ env, clientDistPath = DEFAULT_CLIENT_DIST } = {}) {
 
   app.disable('x-powered-by');
 
+  // Trust first proxy hop in production PaaS deployments (e.g., Render/Railway) for rate limiting.
+  const nodeEnv = env?.NODE_ENV ?? process.env.NODE_ENV ?? 'development';
+  if (nodeEnv === 'production') {
+    app.set('trust proxy', 1);
+  }
+
   // Baseline security headers without adding extra dependencies.
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -31,7 +37,6 @@ export function createApp({ env, clientDistPath = DEFAULT_CLIENT_DIST } = {}) {
 
   // In development, allow requests from the Vite dev server origin when not using the proxy.
   // In single-service production, frontend and API share the exact same origin.
-  const nodeEnv = env?.NODE_ENV ?? process.env.NODE_ENV ?? 'development';
   if (nodeEnv === 'development' && env?.CLIENT_ORIGIN) {
     const allowedOrigins = env.CLIENT_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean);
     app.use(cors({ origin: allowedOrigins }));
@@ -40,7 +45,7 @@ export function createApp({ env, clientDistPath = DEFAULT_CLIENT_DIST } = {}) {
   app.use(express.json({ limit: '100kb' }));
 
   // Mount REST API routes under /api
-  app.use('/api', apiRouter);
+  app.use('/api', createApiRouter({ env }));
 
   // Unknown API routes return JSON 404 rather than HTML.
   app.use('/api', notFoundHandler);

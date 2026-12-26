@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
+import AuthPanel from './components/AuthPanel.jsx';
 
 const PLANNED_MODULES = [
-  { name: 'Auth & Roles', phase: 'Phase 2', status: 'Pending' },
-  { name: 'Ball Simulator & Live Feed', phase: 'Phase 3', status: 'Pending' },
-  { name: 'WebSocket Fan-Out & Catch-Up', phase: 'Phase 3', status: 'Pending' },
-  { name: 'Over Predictions & Leaderboard', phase: 'Phase 4', status: 'Pending' },
-  { name: 'Fan Chat & AI Moderation', phase: 'Phase 5', status: 'Pending' },
-  { name: 'AI Commentary & Ask the Match', phase: 'Phase 5', status: 'Pending' },
+  { name: 'Auth & Roles (M1)', phase: 'Phase 2', status: 'Implemented' },
+  { name: 'Ball Simulator & Live Feed (M2)', phase: 'Phase 3', status: 'Pending' },
+  { name: 'WebSocket Fan-Out & Catch-Up (M3)', phase: 'Phase 3', status: 'Pending' },
+  { name: 'Over Predictions & Leaderboard (M4)', phase: 'Phase 4', status: 'Pending' },
+  { name: 'Fan Chat & AI Moderation (M5)', phase: 'Phase 5', status: 'Pending' },
+  { name: 'AI Commentary & Ask the Match (M6)', phase: 'Phase 5', status: 'Pending' },
 ];
 
 export default function App() {
@@ -52,13 +53,15 @@ export default function App() {
               <p className="text-xs text-slate-400">Real-time cricket match centre</p>
             </div>
           </div>
-          <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
-            Phase 1 Scaffold
+          <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
+            Phase 2 Auth
           </span>
         </div>
       </header>
 
       <main className="mx-auto max-w-4xl space-y-6 px-4 py-8">
+        <AuthPanel />
+
         <section
           aria-labelledby="health-heading"
           className="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-sm"
@@ -108,10 +111,10 @@ export default function App() {
 
         <section aria-labelledby="roadmap-heading" className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
           <h2 id="roadmap-heading" className="text-base font-semibold text-white">
-            Planned Modules
+            Module Progress
           </h2>
           <p className="mt-1 text-sm text-slate-400">
-            Phase 1 covers environment verification, project scaffolding, health endpoint, and proxy architecture. Match features are not implemented yet.
+            Authentication and server-side roles (M1) are implemented. Match centre dashboard features begin in Phase 3.
           </p>
           <ul className="mt-4 grid gap-3 sm:grid-cols-2">
             {PLANNED_MODULES.map((mod) => (
@@ -123,7 +126,13 @@ export default function App() {
                   <p className="text-sm font-medium text-slate-200">{mod.name}</p>
                   <p className="text-xs text-slate-500">{mod.phase}</p>
                 </div>
-                <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs ${
+                    mod.status === 'Implemented'
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
                   {mod.status}
                 </span>
               </li>
