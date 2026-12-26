@@ -148,6 +148,12 @@ flowchart LR
 - **Batched commentary worker (`commentary.worker.js`):** Picks up pending/retryable balls (partial MongoDB index excludes completed balls), sends batches of up to `5` to `gemini-3.5-flash-lite`, validates every line with `commentaryValidator.js` (zero invented shots/weather/numbers/contradictions), persists atomically, and emits `{ type: "commentary", matchId, seq, commentary }` without delaying ball delivery or consuming `seq`.
 - **Grounded `Ask the Match` (`ask.service.js` + `matchStats.service.js`):** Gemini classifies untrusted questions into a strict allowlist intent (no arbitrary queries/code/arithmetic). Backend computes exact deterministic statistics (`asOfSeq` snapshot) and renders the verified answer directly. Fails over cleanly to deterministic keyword intent matching if Gemini is unavailable (never labeled as AI).
 
+## Responsive & Accessible Frontend (Phase 8 / M7)
+
+- **Single shared connection:** `App.jsx` calls `useMatchSocket('demo')` once and passes live state to `LiveScoreboard`, `PredictionPanel`, `LeaderboardPanel`, and `FanChat` (plus offline/online detection and manual retry while keeping last valid score visible).
+- **Zero extra UI libraries:** Inline SVG icons (`Icons.jsx`), Tailwind v4 dark sports theme (deep slate, emerald live, amber predictions/ranks, purple AI), `prefers-reduced-motion`, skip-to-content link, `Escape`-dismissible Auth modal, and restrained `aria-live="polite"` regions.
+- **Layouts:** Desktop `lg:` 2-column match centre (scoreboard + commentary left, sticky tabbed tools right). Mobile `<lg` scoreboard-first layout with sticky 5-tab bottom navigation (`Live`, `Predict`, `Ranks`, `Chat`, `Ask AI`).
+
 ## Authentication & Authorization Architecture (Phase 2 / M1)
 
 ```mermaid

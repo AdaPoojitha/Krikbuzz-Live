@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 const RECENT_BALLS_LIMIT = 24;
 const CHAT_HISTORY_LIMIT = 50;
@@ -34,8 +34,10 @@ function buildWsUrl(matchId, since) {
 }
 
 /**
- * Shared single-socket hook for match score, ball feed, prediction windows,
- * live leaderboard, and realtime fan chat.
+ * Shared single-socket hook for match score, ball feed, AI commentary,
+ * prediction windows, live leaderboard, and realtime fan chat.
+ * Handles browser offline/online events, manual retry, StrictMode cleanup,
+ * gap detection, and exponential backoff with jitter.
  */
 export function useMatchSocket(matchId = 'demo') {
   const [match, setMatch] = useState(null);
@@ -50,12 +52,39 @@ export function useMatchSocket(matchId = 'demo') {
   const [connectionState, setConnectionState] = useState('connecting');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [reconnectTick, setReconnectTick] = useState(0);
 
   const socketRef = useRef(null);
   const reconnectTimerRef = useRef(null);
   const lastSeqRef = useRef(0);
   const retryAttemptRef = useRef(0);
   const unmountedRef = useRef(false);
+
+  const retryConnection = useCallback(() => {
+    retryAttemptRef.current = 0;
+    setError('');
+    setReconnectTick((t) => t + 1);
+  }, []);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      setReconnectTick((t) => t + 1);
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      setConnectionState('disconnected');
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -150,6 +179,20 @@ export function useMatchSocket(matchId = 'demo') {
       }
     }
 
+    async function refreshMatchSnapshot() {
+      try {
+        const res = await fetch('/api/matches', { headers: { Accept: 'application/json' } });
+        if (!res.ok) return;
+        const data = await res.json();
+        const found = (data.matches || []).find((m) => m.matchId === matchId);
+        if (!unmountedRef.current && found) {
+          setMatch(found);
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
     function applyBallMessage(ball) {
       if (ball?.type !== 'ball' || ball.matchId !== matchId || !Number.isInteger(ball.seq)) {
         return;
@@ -194,20 +237,6 @@ export function useMatchSocket(matchId = 'demo') {
       });
     }
 
-    async function refreshMatchSnapshot() {
-      try {
-        const res = await fetch('/api/matches', { headers: { Accept: 'application/json' } });
-        if (!res.ok) return;
-        const data = await res.json();
-        const found = (data.matches || []).find((m) => m.matchId === matchId);
-        if (!unmountedRef.current && found) {
-          setMatch(found);
-        }
-      } catch {
-        // Non-fatal
-      }
-    }
-
     function scheduleReconnect() {
       if (unmountedRef.current || reconnectTimerRef.current) return;
       const attempt = retryAttemptRef.current;
@@ -240,8 +269,8 @@ export function useMatchSocket(matchId = 'demo') {
         retryAttemptRef.current = 0;
         setConnectionState('live');
         setError('');
-        // Refresh non-ball state on reconnect so missed leaderboard/window/chat events restore.
         if (isReconnect) {
+          refreshMatchSnapshot();
           refreshLeaderboard();
           refreshWindow();
           refreshChatHistory();
@@ -290,7 +319,7 @@ export function useMatchSocket(matchId = 'demo') {
 
       ws.onerror = () => {
         if (unmountedRef.current || socketRef.current !== ws) return;
-        setError('Live WebSocket connection interrupted.');
+        setError('Live connection interrupted. Retrying automatically while keeping the last known score.');
       };
 
       ws.onclose = (event) => {
@@ -306,7 +335,6 @@ export function useMatchSocket(matchId = 'demo') {
 
     async function bootstrap() {
       setConnectionState('connecting');
-      setLoading(true);
       setError('');
 
       try {
@@ -372,7 +400,7 @@ export function useMatchSocket(matchId = 'demo') {
       clearReconnectTimer();
       closeActiveSocket();
     };
-  }, [matchId]);
+  }, [matchId, reconnectTick]);
 
   return {
     match,
@@ -385,7 +413,9 @@ export function useMatchSocket(matchId = 'demo') {
     chatLoading,
     chatError,
     connectionState,
+    isOnline,
     error,
     loading,
+    retryConnection,
   };
 }

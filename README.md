@@ -2,9 +2,8 @@
 
 Real-time cricket match centre built for AccioJob Round 2.
 
-> **Current Status:** **Phase 7 Complete — ALL Mandatory Requirements (M1–M6) Implemented & Verified!**  
-> Auth & roles (M1), persistent `Match`/`Ball` + T20 scoring engine + `2800ms` simulator (M2), native `ws` hub with race-free replay (M3), locked over predictions + live WS leaderboard (M4), AI-moderated fan chat with `5/10s` rate limiting (M5), and non-blocking batched AI commentary + grounded `Ask the Match` Q&A (M6).  
-> **55/55 automated tests**, live Gemini `3.5-flash-lite` verification (`10/10` commentaries + exact Q&A), and 50-client real-AI WS load test (`1000/1000`, max `10ms`) all pass.
+> **Current Status:** **Phase 8 Complete (M1–M7 Implemented & Verified)** — Responsive, accessible dark sports match centre UI (`320px–1440px`), single shared WebSocket connection with offline/retry handling, mobile bottom nav & desktop 2-column layout, password-toggle auth modal, AI ball-by-ball commentary feed, over predictions, live leaderboard, AI-moderated fan chat, and grounded Ask the Match Q&A.  
+> **55/55 automated tests**, real Gemini `3.5-flash-lite` integration, and 50-client WS load test (`1000/1000`, max `9ms`) pass. *(Manual Chrome visual verification / screenshots pending — see `docs/PHASE_08_REPORT.md`.)*
 
 ## Tech Stack
 
