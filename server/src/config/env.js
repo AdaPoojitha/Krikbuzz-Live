@@ -36,6 +36,15 @@ const envSchema = z.object({
   BCRYPT_SALT_ROUNDS: z.coerce.number().int().min(10).max(14).default(12),
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(15 * 60 * 1000),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(100),
+  SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(100).max(60000).default(3000),
+  SIMULATOR_ENABLED: z
+    .preprocess((val) => {
+      if (val === undefined || val === '') return true;
+      if (typeof val === 'boolean') return val;
+      if (typeof val === 'string') return val.toLowerCase() !== 'false' && val !== '0';
+      return Boolean(val);
+    }, z.boolean())
+    .default(true),
   GEMINI_API_KEY: optionalString,
   GEMINI_MODEL: z.string().trim().min(1).default('gemini-2.5-flash'),
   CLIENT_ORIGIN: z.string().trim().min(1).default('http://localhost:5173'),

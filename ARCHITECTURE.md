@@ -70,15 +70,41 @@ flowchart LR
 | Directory | Responsibility |
 | --- | --- |
 | `config/` | Environment validation (`env.js`) and pooled Mongoose connection manager (`db.js`). |
-| `controllers/` | Thin HTTP handlers (`health.controller.js`, `auth.controller.js`). |
-| `routes/` | Express routers mounted under `/api` (`health.routes.js`, `auth.routes.js`). |
-| `services/` | Core business logic separated from HTTP transport (`auth.service.js`). |
-| `models/` | Mongoose schemas with indexes (`User.js` in Phase 2; cricket models in Phase 3+). |
+| `controllers/` | Thin HTTP handlers (`health.controller.js`, `auth.controller.js`, `match.controller.js`). |
+| `routes/` | Express routers mounted under `/api` (`health.routes.js`, `auth.routes.js`, `match.routes.js`). |
+| `services/` | Core business logic (`auth.service.js`, transactional `simulation.service.js` with `withMatchLock`). |
+| `models/` | Mongoose schemas (`User.js`, `Match.js`, `Ball.js` with unique `{ matchId, seq }` index). |
 | `middleware/` | `notFound.js`, `errorHandler.js`, `auth.js` (`authenticate` + `requireRole`), `rateLimit.js`. |
+| `events/` | Internal post-commit ordered event bus (`matchEvents.js`) prepared for Phase 4 WebSocket fan-out. |
 | `scripts/` | Explicit CLI utilities (`seedAdmin.js`, `seedTestFan.js`, `verifyAtlas.js`). |
-| `websocket/` | Native `ws` server attached to Node's `http.Server` on `/ws` (Phase 3). |
-| `simulator/` | Always-live ball generator for match `demo` (Phase 3). |
-| `utils/` | Shared helpers (`errors.js`, `password.js`, `jwt.js`, `authSchemas.js`). |
+| `websocket/` | Native `ws` server attached to Node's `http.Server` on `/ws` (Phase 4). |
+| `simulator/` | Automatic non-overlapping ball simulator (`matchSimulator.js`, default `3000ms`) for match `demo`. |
+| `utils/` | Shared helpers (`errors.js`, `password.js`, `jwt.js`, `authSchemas.js`, `rng.js`, pure `scoringEngine.js`). |
+
+## Persistent Simulation Pipeline (Phase 3 / M2)
+
+```mermaid
+flowchart LR
+    Tick["MatchSimulator (3000ms chained setTimeout)"]
+    Admin["POST /api/matches/:id/simulate (admin only)"]
+    Lock["withMatchLock(matchId) Mutex"]
+    Tx["MongoDB Transaction (Ball.create + Match.save)"]
+    Engine["Pure scoringEngine.applyDelivery()"]
+    Bus["matchEventBus (post-commit only)"]
+    WS["Phase 4 WebSocket Hub (planned)"]
+
+    Tick --> Lock
+    Admin --> Lock
+    Lock --> Tx
+    Tx --> Engine
+    Engine --> Tx
+    Tx -->|"ONLY after commit"| Bus
+    Bus -.-> WS
+```
+
+- **Crash safety:** Ball insert and Match state/`lastSeq` update run inside one MongoDB transaction. If the transaction aborts, zero events are emitted and state rolls back cleanly.
+- **Historical integrity:** Global `lastSeq` on `demo` never resets when match cycles loop (`demo-c1` → `demo-c2` → ...), and historical `Ball` documents are never deleted.
+- **Memory-safe replay:** `GET /api/matches/:id/balls?since=<seq>` streams ordered documents from the `{ matchId: 1, seq: 1 }` index cursor directly to the HTTP response with zero silent truncation.
 
 ## Authentication & Authorization Architecture (Phase 2 / M1)
 

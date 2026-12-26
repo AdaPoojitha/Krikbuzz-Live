@@ -2,8 +2,8 @@
 
 Real-time cricket match centre built for AccioJob Round 2.
 
-> **Current Status:** **Phase 2 Complete (Live Atlas smoke test pending local `.env`)** — MongoDB/Mongoose persistence layer, `User` model, Zod v4 validation, `bcryptjs` + JWT auth (`POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`), server-side `authenticate` & `requireRole` middleware, auth rate limiting, idempotent admin/test-fan seed scripts, responsive React auth UI, isolated MongoDB tests, and GitHub Actions Node 22 CI.  
-> Ball simulator, WebSockets, predictions, chat, and AI features are **not implemented yet** (Phases 3–5).
+> **Current Status:** **Phase 3 Complete** — Authentication & roles (M1), persistent MongoDB `Match` & `Ball` models, pure deterministic T20 cricket scoring engine, transactional server-side ball simulator (`demo`, every 3s, looping forever without resetting global `seq`), internal post-commit event bus, exact REST APIs (`GET /api/matches`, `GET /api/matches/:id/balls?since=<seq>`, admin-only `POST /api/matches/:id/simulate`), responsive polling scoreboard UI, isolated replica-set tests (30/30 passing), and live Atlas verification.  
+> WebSockets (Phase 4), predictions (Phase 5), and chat/AI (Phase 6) are **not implemented yet**.
 
 ## Tech Stack
 
@@ -11,79 +11,44 @@ Real-time cricket match centre built for AccioJob Round 2.
 | --- | --- |
 | Frontend | React 19, Vite 7, Tailwind CSS 4 |
 | Backend | Node.js (22.x LTS prod), Express 5 (ESM), Zod 4 |
-| Database | MongoDB Atlas + Mongoose 9 |
+| Database | MongoDB Atlas + Mongoose 9 (replica-set transactions) |
 | Auth | `bcryptjs` + `jsonwebtoken` (`HS256`, DB-backed RBAC) |
 | Rate Limiting | `express-rate-limit` |
-| Realtime *(Phase 3+)* | Native WebSockets (`ws`) |
-| AI *(Phase 5+)* | Gemini API |
-| Testing | Vitest 4 + Supertest + `mongodb-memory-server` (isolated) |
+| Realtime *(Phase 4)* | Native WebSockets (`ws`) |
+| AI *(Phase 6)* | Gemini API |
+| Testing | Vitest 4 + Supertest + `mongodb-memory-server` (`MongoMemoryReplSet`) |
 | CI | GitHub Actions on Node.js 22 LTS |
 
-## Local Setup
+## Implemented API Endpoints (Phases 1–3)
 
-### 1. Prerequisites
-- Node.js `>= 22.12.0` (`.nvmrc` pins `22` LTS for production)
-- npm `>= 10`
-- MongoDB Atlas cluster URI (or local MongoDB for development)
+| Method | Path | Auth | Response |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | Public | `200` `{"status":"ok"}` |
+| `POST` | `/api/auth/signup` | Public | `201` `{ token, user }` (`role: "fan"`) |
+| `POST` | `/api/auth/login` | Public | `200` `{ token, user }` |
+| `GET` | `/api/auth/me` | Bearer | `200` `{ user }` |
+| `GET` | `/api/matches` | Public | `200` `{ matches: [...] }` (includes `demo`) |
+| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | `200` `{ balls: [...] }` (ordered; missing `since` defaults to `0`; streamed, no truncation) |
+| `POST` | `/api/matches/:id/simulate` | Bearer (**admin**) | `201` `{ ball, match }` (`401` missing token, `403` fan, `404` unknown match) |
 
-### 2. Environment Configuration
-Copy `.env.example` to `.env` (never commit `.env`):
+## Local Setup & Scripts
 
-```powershell
-Copy-Item .env.example .env
-```
-
-Generate a strong `JWT_SECRET` locally:
-
-```powershell
-node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
-```
-
-Fill in at minimum:
-- `MONGODB_URI` — your MongoDB Atlas connection string
-- `JWT_SECRET` — at least 32 random characters
-
-Optional (for explicit seed scripts):
-- `ADMIN_SEED_EMAIL`, `ADMIN_SEED_PASSWORD`, `ADMIN_SEED_NAME`
-- `TEST_FAN_EMAIL`, `TEST_FAN_PASSWORD`, `TEST_FAN_NAME`
-
-### 3. Install Dependencies
-If you already have MongoDB installed locally (to skip downloading the large `mongodb-memory-server` postinstall archive on Windows):
+Copy `.env.example` to `.env`, configure `MONGODB_URI` (targeting `/krikbuzz_live`) and `JWT_SECRET` (≥32 random chars), then:
 
 ```powershell
+# Optional on Windows if local MongoDB is installed (avoids 881 MB postinstall download):
 $env:MONGOMS_DISABLE_POSTINSTALL='1'
 npm install
+
+npm run verify:atlas   # Non-destructive Atlas ping & index check
+npm run seed:admin     # Idempotently create admin from .env
+npm run dev            # Backend (:5000, auto-simulating every 3s) + Vite (:5173)
+npm test               # 30 tests across 4 files (unit + isolated MongoDB replica set)
+npm run build          # Build client/dist
+npm start              # Single-service production start
 ```
 
-Otherwise, `npm install` works directly.
-
-### 4. Verify Atlas Connectivity & Seed Accounts
-```powershell
-npm run verify:atlas   # Read-only ping + users.email unique index check
-npm run seed:admin     # Idempotently creates admin from .env (never promotes fans or resets passwords)
-npm run seed:fan       # Optional disposable evaluation fan account from .env
-```
-
-### 5. Root Scripts
-
-| Command | Purpose |
-| --- | --- |
-| `npm run dev` | Runs Express server (`:5000`) and Vite dev server (`:5173`) concurrently |
-| `npm run dev:server` | Runs Express backend only with `node --watch` |
-| `npm run dev:client` | Runs Vite frontend only with `/api` and `/ws` proxy |
-| `npm run build` | Builds frontend production bundle into `client/dist` |
-| `npm start` | Starts Express server (requires `MONGODB_URI` & `JWT_SECRET`; serves `client/dist`) |
-| `npm test` | Runs Vitest + Supertest suite against isolated ephemeral MongoDB |
-| `npm run test:watch` | Runs Vitest in watch mode |
-| `npm run verify:atlas` | Runs non-destructive MongoDB Atlas connectivity & index check |
-| `npm run seed:admin` | Explicit idempotent admin account creation |
-| `npm run seed:fan` | Explicit optional disposable fan test account creation |
-
-## Creating Test Accounts Securely
-- **Never** hardcode passwords or commit `.env`.
-- Use `POST /api/auth/signup` for normal fan accounts (always assigned `role: "fan"`).
-- Use `npm run seed:admin` with private `.env` values to create an admin account explicitly.
-- Use `npm run seed:fan` with a **separate disposable email/password** (never your personal or admin credentials) for evaluation testing.
+Optional simulator env vars: `SIMULATOR_ENABLED=true`, `SIMULATOR_INTERVAL_MS=3000`.
 
 ## Documentation Index
 - [ARCHITECTURE.md](./ARCHITECTURE.md)
@@ -94,3 +59,4 @@ npm run seed:fan       # Optional disposable evaluation fan account from .env
 - [docs/PHASE_01_REPORT.md](./docs/PHASE_01_REPORT.md)
 - [docs/PHASE_01_1_REPORT.md](./docs/PHASE_01_1_REPORT.md)
 - [docs/PHASE_02_REPORT.md](./docs/PHASE_02_REPORT.md)
+- [docs/PHASE_03_REPORT.md](./docs/PHASE_03_REPORT.md)
